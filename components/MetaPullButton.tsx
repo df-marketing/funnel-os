@@ -1,6 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import {
+  changeWindowEnd, changeWindowStart, currentYearDateBounds,
+} from "@/lib/date-input";
 import { useState } from "react";
 
 /**
@@ -64,6 +67,7 @@ export function MetaPullButton({ client }: { client: string }) {
   const [state, setState] = useState<State>({ phase: "idle" });
   const [win, setWin] = useState(defaultWindow);
   const router = useRouter();
+  const dateBounds = currentYearDateBounds();
 
   async function call(commit: boolean) {
     setState(commit ? { phase: "committing", plan: (state as { plan: Result }).plan } : { phase: "reading" });
@@ -117,17 +121,21 @@ export function MetaPullButton({ client }: { client: string }) {
         <label className="meta-pull-dates">
           <input
             type="date" value={win.since} aria-label="Pull from"
+            min={dateBounds.min} max={dateBounds.max}
+            title={`Choose a date in ${dateBounds.year}`}
             onChange={(e) => {
               const since = e.target.value;
-              setWin((w) => ({ since, until: since > w.until ? since : w.until }));
+              setWin((w) => changeWindowStart(w, since));
             }}
           />
           <span>→</span>
           <input
             type="date" value={win.until} aria-label="Pull to"
+            min={dateBounds.min} max={dateBounds.max}
+            title={`Choose a date in ${dateBounds.year}`}
             onChange={(e) => {
               const until = e.target.value;
-              setWin((w) => ({ until, since: until < w.since ? until : w.since }));
+              setWin((w) => changeWindowEnd(w, until));
             }}
           />
         </label>

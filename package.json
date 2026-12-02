@@ -21,7 +21,8 @@
     "test:slugmoved": "npx --yes tsx@4 scripts/test-slugmoved.mts",
     "test:rounds": "npx --yes tsx@4 scripts/test-rounds.mts",
     "test:detect": "npx --yes tsx@4 scripts/test-detect.mts",
-    "test:meta-dynamic": "npx --yes tsx@4 scripts/test-meta-dynamic.mts"
+    "test:meta-dynamic": "npx --yes tsx@4 scripts/test-meta-dynamic.mts",
+    "test:date-input": "npx --yes tsx@4 scripts/test-date-input.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.0",

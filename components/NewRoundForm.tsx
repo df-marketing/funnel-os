@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { currentYearDateBounds } from "@/lib/date-input";
 
 /**
  * STEP 0, WHICH USED TO BE A SQL INSERT.
@@ -46,6 +47,7 @@ const pretty = (iso: string) =>
 
 export function NewRoundForm({ client }: { client: string }) {
   const router = useRouter();
+  const dateBounds = currentYearDateBounds();
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [rounds, setRounds] = useState<Existing[]>([]);
@@ -251,18 +253,21 @@ export function NewRoundForm({ client }: { client: string }) {
             {errorFor("market") && <em>{errorFor("market")}</em>}
           </label>
           <label>
-            <span>Ads start</span>
-            <input type="date" value={startDate} onChange={(e) => onStart(e.target.value)} />
+            <span>Ads start <i>{dateBounds.year}</i></span>
+            <input type="date" value={startDate} onChange={(e) => onStart(e.target.value)}
+              min={editing ? undefined : dateBounds.min} max={editing ? undefined : dateBounds.max} />
             {errorFor("startDate") && <em>{errorFor("startDate")}</em>}
           </label>
           <label>
-            <span>Ads end</span>
-            <input type="date" value={endDate} onChange={(e) => setEnd(e.target.value)} />
+            <span>Ads end <i>{dateBounds.year}</i></span>
+            <input type="date" value={endDate} onChange={(e) => setEnd(e.target.value)}
+              min={editing ? undefined : dateBounds.min} max={editing ? undefined : dateBounds.max} />
             {errorFor("endDate") && <em>{errorFor("endDate")}</em>}
           </label>
           <label>
-            <span>Class date <i>any date</i></span>
-            <input type="date" value={sessionDate} onChange={(e) => setSession(e.target.value)} />
+            <span>Class date <i>{dateBounds.year}</i></span>
+            <input type="date" value={sessionDate} onChange={(e) => setSession(e.target.value)}
+              min={editing ? undefined : dateBounds.min} max={editing ? undefined : dateBounds.max} />
             {errorFor("sessionDate") && <em>{errorFor("sessionDate")}</em>}
           </label>
         </div>
