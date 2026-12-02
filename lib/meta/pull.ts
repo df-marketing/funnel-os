@@ -1,9 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAll } from "@/lib/supabase/admin";
-import { fetchAdRows, fetchReachRows, metaToken, MetaError } from "./graph";
+import {
+  fetchAdRows, fetchCustomConversions, fetchReachRows, metaToken, MetaError,
+} from "./graph";
 import {
   toAdRows, toReachRows, adKey, newRows, splitReach, coarseKey,
-  type AdRow, type ClickKind, type Skipped,
+  withCustomConversionRefs,
+  type AdRow, type ClickKind, type MetaActionMeasure, type Skipped,
 } from "./insights";
 
 /**
@@ -35,6 +38,81 @@ export type PullResult = {
 
 export type PullFailure = { ok: false; error: string; note?: string; status: number };
 
+type JourneyMetric = {
+  metric: string;
+  metric_key: string;
+  label: string;
+  aliases: string[] | null;
+  client_id: string | null;
+  is_core: boolean;
+};
+
+type JourneyStage = {
+  stage_metric: string;
+  stage_slug: string;
+  stage_name: string;
+  source_ref: string | null;
+};
+
+/**
+ * Build the Meta action vocabulary from this client's active journey. Client
+ * declarations override global declarations of the same metric. source_ref is
+ * first because it can hold Meta's exact action_type/custom-conversion id;
+ * labels and aliases are safe fallbacks for named standard events.
+ */
+async function metaActionMeasures(
+  db: SupabaseClient,
+  clientId: string,
+): Promise<{ measures: MetaActionMeasure[]; error?: string }> {
+  const [metricResult, stageResult] = await Promise.all([
+    db.from("journey_metrics")
+      .select("metric,metric_key,label,aliases,client_id,is_core")
+      .eq("source", "ads"),
+    db.from("client_journey_config")
+      .select("stage_metric,stage_slug,stage_name,source_ref")
+      .eq("client_id", clientId),
+  ]);
+  if (metricResult.error || stageResult.error) {
+    return { measures: [], error: "meta_mapping_lookup_failed" };
+  }
+
+  const declared = new Map<string, JourneyMetric>();
+  for (const metric of (metricResult.data ?? []) as JourneyMetric[]) {
+    if (metric.client_id === null) declared.set(metric.metric, metric);
+  }
+  for (const metric of (metricResult.data ?? []) as JourneyMetric[]) {
+    if (metric.client_id === clientId) declared.set(metric.metric, metric);
+  }
+
+  const stages = (stageResult.data ?? []) as JourneyStage[];
+  const byMetric = new Map<string, JourneyStage[]>();
+  for (const stage of stages) {
+    byMetric.set(stage.stage_metric, [...(byMetric.get(stage.stage_metric) ?? []), stage]);
+  }
+
+  const unique = (values: Array<string | null | undefined>) =>
+    [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
+
+  return {
+    measures: [...byMetric].flatMap(([metricName, metricStages]) => {
+      const metric = declared.get(metricName);
+      if (!metric || metric.is_core) return [];
+      return [{
+        metric: metric.metric,
+        actionRefs: unique([
+          ...metricStages.map((stage) => stage.source_ref),
+          metric.metric_key,
+          metric.metric,
+          metric.label,
+          ...(metric.aliases ?? []),
+          ...metricStages.map((stage) => stage.stage_slug),
+          ...metricStages.map((stage) => stage.stage_name),
+        ]),
+      }];
+    }),
+  };
+}
+
 export async function runPull(
   db: SupabaseClient,
   opts: { clientId: string; since: string; until: string; commit?: boolean; clicks?: ClickKind },
@@ -59,11 +137,31 @@ export async function runPull(
   const rounds = await fetchAll<{ round_id: string; code: string | null; market: string | null; start_date: string; end_date: string }>(
     db, "rounds", "round_id, code, market, start_date, end_date", (q) => q.eq("client_id", opts.clientId));
 
+  const actionConfig = await metaActionMeasures(db, opts.clientId);
+  if (actionConfig.error) {
+    return { ok: false, error: actionConfig.error, status: 502 };
+  }
+
   const clicks: ClickKind = opts.clicks ?? "link";
   const skipped: Skipped[] = [];
   let ads: AdRow[] = [];
   let reach: AdRow[] = [];
   const failures: string[] = [];
+  let insightFailures = 0;
+  let actionMeasures = actionConfig.measures;
+
+  // Custom actions in Insights are numeric ids. Resolve the account's names
+  // once per pull; failure is reported but must not discard delivery metrics.
+  if (actionMeasures.length) {
+    try {
+      const conversions = await fetchCustomConversions(account, token);
+      actionMeasures = withCustomConversionRefs(actionMeasures, conversions);
+    } catch (error) {
+      failures.push(error instanceof MetaError
+        ? `custom conversions: ${error.code} — ${error.message}`
+        : "custom conversions: fetch failed");
+    }
+  }
   // What Meta actually returned, before anything of ours refused any of it.
   // Counting the survivors here reported "Meta returned nothing" for a window
   // where it returned 27 rows and we declined all 27 — which reads as an empty
@@ -74,12 +172,13 @@ export async function runPull(
   try {
     const got = await fetchAdRows(account, token, opts.since, opts.until);
     raw.ad = got.length;
-    const t = toAdRows(got, rounds, clicks);
+    const t = toAdRows(got, rounds, clicks, actionMeasures);
     ads = t.rows; skipped.push(...t.skipped);
   } catch (e) {
     // The code alone ("graph_error") names nothing anyone can act on. The
     // message is already scrubbed of the access token by MetaError.
     failures.push(e instanceof MetaError ? `ad: ${e.code} — ${e.message}` : "ad: fetch failed");
+    insightFailures++;
   }
   try {
     const got = await fetchReachRows(account, token, opts.since, opts.until);
@@ -88,8 +187,9 @@ export async function runPull(
     reach = t.rows; skipped.push(...t.skipped);
   } catch (e) {
     failures.push(e instanceof MetaError ? `reach: ${e.code} — ${e.message}` : "reach: fetch failed");
+    insightFailures++;
   }
-  if (failures.length === 2) return { ok: false, error: "all_pulls_failed", status: 502 };
+  if (insightFailures === 2) return { ok: false, error: "all_pulls_failed", status: 502 };
 
   const roundIds = [...new Set([...ads, ...reach].map((r) => r.round_id))];
   const fresh: AdRow[] = [];

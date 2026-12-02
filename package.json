@@ -20,7 +20,8 @@
     "test:refusals": "npx --yes tsx@4 scripts/test-refusals.mts",
     "test:slugmoved": "npx --yes tsx@4 scripts/test-slugmoved.mts",
     "test:rounds": "npx --yes tsx@4 scripts/test-rounds.mts",
-    "test:detect": "npx --yes tsx@4 scripts/test-detect.mts"
+    "test:detect": "npx --yes tsx@4 scripts/test-detect.mts",
+    "test:meta-dynamic": "npx --yes tsx@4 scripts/test-meta-dynamic.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.0",

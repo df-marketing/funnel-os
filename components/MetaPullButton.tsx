@@ -134,9 +134,10 @@ export function MetaPullButton({ client }: { client: string }) {
       </div>
 
       <p className="dim meta-pull-hint">
-        Reads only. It never changes anything on the ad account, and it writes just
-        spend, impressions, clicks and reach — leads and sales keep coming from the
-        files below. Nothing lands until you press commit.
+        Reads only. It never changes anything on the ad account. It writes spend,
+        impressions, clicks, reach and any Meta actions configured in this client&apos;s
+        journey; CRM leads and payment sales still come from the files below. Nothing
+        lands until you press commit.
       </p>
 
       {p === "error" && (

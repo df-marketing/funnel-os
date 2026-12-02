@@ -1,5 +1,11 @@
 import { scrub, type MetaAdRow, type MetaCampaignRow } from "./insights";
 
+export type MetaCustomConversion = {
+  id?: string;
+  name?: string;
+  custom_event_type?: string;
+};
+
 /**
  * THE GRAPH CALLS.
  *
@@ -147,6 +153,44 @@ export const fetchAdRows = (account: string, token: string, since: string, until
 
 export const fetchReachRows = (account: string, token: string, since: string, until: string) =>
   inSlices<MetaCampaignRow>(account, token, "campaign", since, until, CAMPAIGN_FIELDS);
+
+/** Resolve the numeric ids used by `actions` to the names configured in Meta. */
+export async function fetchCustomConversions(
+  account: string,
+  token: string,
+): Promise<MetaCustomConversion[]> {
+  const act = account.startsWith("act_") ? account : `act_${account}`;
+  const params = new URLSearchParams({
+    fields: "id,name,custom_event_type",
+    limit: "200",
+    access_token: token,
+  });
+  let url: string | null = `${BASE}/${act}/customconversions?${params}`;
+  const out: MetaCustomConversion[] = [];
+
+  for (let page = 0; url && page < MAX_PAGES; page++) {
+    let body: Page<MetaCustomConversion>;
+    try {
+      const response: Response = await fetch(url, { cache: "no-store" });
+      body = (await response.json()) as Page<MetaCustomConversion>;
+      if (!response.ok) {
+        throw new MetaError(
+          body.error?.message ?? `Graph returned ${response.status}`,
+          "custom_conversions_error",
+        );
+      }
+    } catch (error) {
+      if (error instanceof MetaError) throw error;
+      throw new MetaError(
+        scrub(error instanceof Error ? error.message : String(error)),
+        "custom_conversions_unreachable",
+      );
+    }
+    out.push(...(body.data ?? []));
+    url = body.paging?.next ?? null;
+  }
+  return out;
+}
 
 /**
  * The token, from the environment only.

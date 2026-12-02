@@ -5,11 +5,10 @@
  * database, no environment — a Graph response goes in and rows come out, so the
  * traps below are testable without a token and without touching a live account.
  *
- * Everything this module refuses to do is as important as what it does. It
- * writes spend, impressions and clicks at ad level and reach at campaign level.
- * It never writes a lead, a conversion, a budget, or anything below the ad —
- * those belong to the CRM and the payments file, and Meta's versions of them are
- * different numbers arrived at a different way.
+ * Delivery's four fixed measurements remain fixed columns. Client-declared Meta
+ * actions are written separately to `measures`; this keeps Meta-attributed
+ * conversions distinct from CRM and payment events while allowing a journey to
+ * display the measurements it explicitly configured.
  *
  * See BRIEF-meta-pull-now-funnel-os.md. The section that matters most is 4a: the
  * campaign string is not a label, it is three facts. The round comes from it,
@@ -57,7 +56,17 @@ export type AdRow = {
   reach: number | null;
   clicks: number | null;
   channel: string;
+  /** Client-declared Meta actions only. An absent action remains absent. */
+  measures: Record<string, number>;
 };
+
+/** One configured journey measurement and the Meta action names that may supply it. */
+export type MetaActionMeasure = {
+  metric: string;
+  actionRefs: string[];
+};
+
+export type MetaConversionDefinition = { id?: string; name?: string };
 
 export type Skipped = {
   campaign: string | null;
@@ -108,6 +117,69 @@ export const clicksFrom = (r: MetaAdRow, kind: ClickKind): number | null => {
   const hit = (r.actions ?? []).find((a) => a.action_type === "outbound_click");
   return num(hit?.value);
 };
+
+const actionKey = (value: string | null | undefined): string =>
+  String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Meta prefixes standard and custom actions in several ways. An exact action
+ * identifier (normally supplied by source_ref) always wins; friendly aliases
+ * may match a known suffix, but two aliases are never summed because Meta can
+ * report the same conversion in overlapping action families.
+ */
+const actionKeys = (actionType: string): string[] => {
+  const raw = actionKey(actionType);
+  const pieces = actionType.toLowerCase().split(/[._:/-]+/).filter(Boolean);
+  const suffixes = pieces.map((_, index) => actionKey(pieces.slice(index).join("_")));
+  return [...new Set([raw, ...suffixes].filter(Boolean))];
+};
+
+/**
+ * Meta reports custom actions by numeric id, not by the name users see in Ads
+ * Manager. Add those exact identifiers to a configured metric when its declared
+ * name/alias matches the custom conversion name. Exact names win over suffix
+ * matches; a differently named conversion must be supplied explicitly through
+ * source_ref rather than guessed.
+ */
+export function withCustomConversionRefs(
+  configured: MetaActionMeasure[],
+  conversions: MetaConversionDefinition[],
+): MetaActionMeasure[] {
+  return configured.map((measure) => {
+    const refs = new Set(measure.actionRefs.map(actionKey).filter(Boolean));
+    const ids = conversions.flatMap((conversion) => {
+      const id = String(conversion.id ?? "").trim();
+      const name = actionKey(conversion.name);
+      return id && name && refs.has(name)
+        ? [`offsite_conversion.custom.${id}`, id]
+        : [];
+    });
+    return { ...measure, actionRefs: [...ids, ...measure.actionRefs] };
+  });
+}
+
+export function measuresFrom(
+  actions: MetaAdRow["actions"],
+  configured: MetaActionMeasure[],
+): Record<string, number> {
+  const available = (actions ?? []).flatMap((action) => {
+    const value = num(action.value);
+    const actionType = String(action.action_type ?? "").trim();
+    return value === null || !actionType ? [] : [{ value, keys: actionKeys(actionType) }];
+  });
+
+  return Object.fromEntries(configured.flatMap(({ metric, actionRefs }) => {
+    for (const ref of actionRefs) {
+      const wanted = actionKey(ref);
+      if (!wanted) continue;
+      const exact = available.find((action) => action.keys[0] === wanted);
+      if (exact) return [[metric, exact.value]];
+      const suffix = available.find((action) => action.keys.slice(1).includes(wanted));
+      if (suffix) return [[metric, suffix.value]];
+    }
+    return [];
+  }));
+}
 
 /**
  * A day, as the ad account reckons it.
@@ -200,7 +272,8 @@ export const roundOf = (
  * go.
  */
 const measuredNothing = (r: AdRow): boolean =>
-  !r.spend && !r.impressions && !r.clicks;
+  !r.spend && !r.impressions && !r.clicks &&
+  !Object.values(r.measures).some((value) => value !== 0);
 
 export type Translation = { rows: AdRow[]; skipped: Skipped[] };
 
@@ -224,6 +297,7 @@ export function toAdRows(
   rows: MetaAdRow[],
   rounds: Round[],
   clicks: ClickKind = "link",
+  actionMeasures: MetaActionMeasure[] = [],
 ): Translation {
   const out: AdRow[] = [];
   const skipped: Skipped[] = [];
@@ -252,6 +326,7 @@ export function toAdRows(
       reach: null, // 0016 — never per ad
       clicks: clicksFrom(r, clicks),
       channel: "meta",
+      measures: measuresFrom(r.actions, actionMeasures),
     };
     if (measuredNothing(row)) {
       skipped.push({ campaign, date, reason: "measured_nothing" });
@@ -302,6 +377,7 @@ export function toReachRows(rows: MetaCampaignRow[], rounds: Round[]): Translati
       reach: num(r.reach),
       clicks: null,
       channel: "meta",
+      measures: {},
     });
   }
   return { rows: out, skipped };
