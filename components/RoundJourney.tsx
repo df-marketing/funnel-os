@@ -3,8 +3,9 @@ import type { Dashboard } from "@/lib/funnel/data";
 import { createReadClient } from "@/lib/supabase/read";
 import { verifiedPreviewCut } from "@/lib/funnel/period-reporting";
 import { keepsSpend } from "@/lib/funnel/filters";
-import { projectRoundJourney, roundPlotCuts } from "@/lib/funnel/round-journey.mjs";
+import { completeRoundSpine, projectRoundJourney, roundPlotCuts } from "@/lib/funnel/round-journey.mjs";
 import { chartModel } from "@/lib/funnel/chart";
+import { SPINE } from "@/lib/funnel/spine";
 import { SpineTable } from "./SpineTable";
 import { SpineChart } from "./SpineChart";
 
@@ -31,13 +32,17 @@ export async function RoundJourney({ data, clientId, currency, params, reporting
   }
   const trusted = (cut: Dashboard["total"]) => reportingPreview && cut
     ? verifiedPreviewCut(cut, clientId, vocabulary) : cut;
+  const stages = reportingPreview ? data.stages.filter((item) => item.client_id === clientId) : data.stages;
+  const baseline = trusted(data.baseline);
+  const total = trusted(data.total);
+  const cuts = data.columns.map((cut) => trusted(cut)!);
   const projection = projectRoundJourney({
-    stages: reportingPreview ? data.stages.filter((item) => item.client_id === clientId) : data.stages,
+    stages,
     clientId, vocabulary: vocabulary ?? [],
     sourceKeepsSpend: keepsSpend(data.filter.source),
-    baseline: trusted(data.baseline), total: trusted(data.total),
-    cuts: data.columns.map((cut) => trusted(cut)!),
+    baseline, total, cuts,
   });
+  const table = completeRoundSpine(projection, { stages, baseline, total, cuts, spine: SPINE });
   const graph = params.mode === "graph";
   const selected = projection.choices.find((c) => c.key === params.roundMetric)
     ?? projection.choices.find((c) => projection.cuts.some((cut) => cut.m[c.key] != null))
@@ -90,9 +95,9 @@ export async function RoundJourney({ data, clientId, currency, params, reporting
       sub={`ad spend against ${selected?.label ?? "configured stage"}`} cuts={projection.cuts}
       vs="leads" model={model} reportingPreview={reportingPreview} currency={currency} elsewhere={data.elsewhere}
       notice="The Table view shows the Total and Baseline separately; neither is plotted as a round." /> : null :
-      <SpineTable title="Round comparison" sub="configured journey order · one column per round"
-        rows={projection.rows} reportingPreview={reportingPreview} baseline={projection.baseline} total={projection.total}
-        cuts={projection.cuts} currency={currency}
-        note="Unavailable measurements remain —; measured zero remains 0. Custom rates and costs are not derived." />}
+      <SpineTable title="Round comparison" sub="configured journey and calculated metrics · one column per round"
+        rows={table.rows} reportingPreview={reportingPreview} baseline={table.baseline} total={table.total}
+        cuts={table.cuts} currency={currency}
+        note="Configured journey stages keep their client-supplied names. Percentages and unit economics use the same calculated metric spine as By month; unavailable measurements remain — and measured zero remains 0." />}
   </>;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { projectRoundJourney, roundPlotCuts, roundNumber } from "../lib/funnel/round-journey.mjs";
+import { completeRoundSpine, projectRoundJourney, roundPlotCuts, roundNumber } from "../lib/funnel/round-journey.mjs";
 
 // Synthetic SECOM-shaped fixture, not live SECOM figures or metric identifiers.
 const names = ["Impressions", "Clicks", "Leads", "Book Physical Appointment",
@@ -62,4 +62,31 @@ const unknown = projectRoundJourney({ ...input, stages: [decoy] });
 assert.equal(unknown.cuts[0].m[unknown.choices[0].key], null);
 const noEvent = vocabulary.map((v) => v.metric === "fixture_book" ? { ...v, event_type: null } : v);
 assert.equal(projectRoundJourney({ ...input, vocabulary: noEvent }).cuts[0].m[p.choices[3].key], null);
+
+const fullCut = { ...cut, m: { ...cut.m, reach: 900, ctr: 0, cpl: 25, midPct: null } };
+const fullProjection = projectRoundJourney({ ...input, baseline: fullCut, total: fullCut, cuts: [fullCut] });
+const full = completeRoundSpine(fullProjection, {
+  stages, baseline: fullCut, total: fullCut, cuts: [fullCut],
+  spine: [
+    { group: "Metrics" },
+    { key: "spend", label: "Ads Spent", fmt: "m" },
+    { key: "reach", label: "Reach", fmt: "i" },
+    { key: "impr", label: "Impressions", fmt: "i" },
+    { key: "leads", label: "Leads", fmt: "i" },
+    { group: "Funnel Metrics" },
+    { key: "ctr", label: "CTR", fmt: "p" },
+    { key: "midPct", label: "Middle conversion", fmt: "p" },
+    { group: "Unit Of Economics" },
+    { key: "cpl", label: "CPL", fmt: "m" },
+  ],
+});
+assert.deepEqual(full.rows.map((row) => "group" in row ? `group:${row.group}` : row.key), [
+  "group:Metrics", "spend", ...p.choices.map((choice) => choice.key), "reach",
+  "group:Funnel Metrics", "ctr", "group:Unit Of Economics", "cpl",
+]);
+assert.equal(full.cuts[0].m.ctr, 0);
+assert.equal(full.cuts[0].m.cpl, 25);
+assert.equal(full.cuts[0].m[p.choices[3].key], 3);
+assert.ok(!full.rows.some((row) => "key" in row && row.key === "impr"));
+assert.ok(!full.rows.some((row) => "key" in row && row.key === "midPct"));
 console.log("round-journey fixtures passed");
