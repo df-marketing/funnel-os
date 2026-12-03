@@ -34,7 +34,13 @@ import { NextResponse } from "next/server";
  * - `use-held-handle` — stop. You already have one; it is in `heldHandle`.
  * - `claim-first`     — the handle does not exist here yet. POST client-handle.
  */
-export type Recovery = "mint-new-handle" | "use-held-handle" | "claim-first" | "import-first";
+export type Recovery =
+  | "mint-new-handle"
+  | "use-held-handle"
+  | "claim-first"
+  | "import-first"
+  | "use-different-email"
+  | "use-non-staff-email";
 
 /**
  * THE CONTRACT IS ADDITIVE-ONLY, AND THIS IS WHAT MAKES THAT TRUE.
@@ -83,6 +89,18 @@ export const REFUSALS = {
     recover: "mint-new-handle",
     retry: "mint a different handle, claim it, then call this again",
     means: "the handle exists but belongs to a different AcqOS client",
+  },
+  account_client_conflict: {
+    status: 409,
+    recover: "use-different-email",
+    retry: "use an email that is not already assigned to another GroundTruth client",
+    means: "this non-staff account already belongs to another client",
+  },
+  staff_account_conflict: {
+    status: 409,
+    recover: "use-non-staff-email",
+    retry: "use a non-staff client email; staff access is managed separately",
+    means: "this email is a GroundTruth staff account and cannot be converted into a client account",
   },
   /**
    * Added 15 Sep 2026, at contractVersion 1, because it is additive.

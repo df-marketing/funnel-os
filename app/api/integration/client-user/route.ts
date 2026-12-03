@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { checkIntegrationKey, MISSING_INTEGRATION_KEY_MESSAGE } from "@/lib/integration/auth";
 import { createAdminClient, MISSING_KEY_MESSAGE } from "@/lib/supabase/admin";
 import { refuse, REFUSALS } from "@/lib/integration/codes";
+import { decideOwnership, sourceClientIdOf } from "@/lib/integration/ownership";
+import { decideClientUser, magicLinkFields } from "@/lib/integration/client-user";
 
 export const runtime = "nodejs";
 
 /**
- * POST   /api/integration/client-user   { email, clientId, sourceClientId? }
+ * POST   /api/integration/client-user   { email, clientId, sourceClientId }
  * DELETE /api/integration/client-user   { email, clientId }
  *
  * ONBOARD THE PERSON ONCE, IN THE PLACE THEY SIGNED UP.
@@ -84,13 +86,19 @@ export async function POST(request: Request) {
 
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
-  const sourceClientId = typeof body.sourceClientId === "string" ? body.sourceClientId.trim() : "";
+  const sourceClientId = sourceClientIdOf(body.sourceClientId);
 
   if (!EMAIL.test(email)) {
     return NextResponse.json({ ok: false, error: "email is required" }, { status: 400 });
   }
   if (!CLIENT_ID.test(clientId)) {
     return NextResponse.json({ ok: false, error: "clientId must be lowercase letters, numbers, underscores or hyphens" }, { status: 400 });
+  }
+  if (!sourceClientId) {
+    return NextResponse.json({
+      ok: false,
+      error: "sourceClientId is required and must be the GU clients.id UUID",
+    }, { status: 400 });
   }
 
   /* The client has to exist before anybody is admitted to it. Claimed counts —
@@ -114,10 +122,14 @@ export async function POST(request: Request) {
     });
   }
 
-  // Same rule as the funnel push: verified when offered, never established here.
-  if (sourceClientId && flags?.source_client_id && flags.source_client_id !== sourceClientId) {
-    return refuse("handle_mismatch",
-      `handle '${clientId}' is claimed by a different AcqOS client`);
+  const ownership = decideOwnership(flags, sourceClientId);
+  if (ownership === "unclaimed") {
+    return refuse("handle_not_claimed", `handle '${clientId}' has not been claimed by GU`, {
+      hint: REFUSALS.handle_not_claimed.retry,
+    });
+  }
+  if (ownership === "mismatch") {
+    return refuse("handle_mismatch", `handle '${clientId}' is claimed by a different GU client`);
   }
 
   let user;
@@ -125,6 +137,38 @@ export async function POST(request: Request) {
   catch (e) { return NextResponse.json({ ok: false, error: String(e) }, { status: 500 }); }
 
   const existed = Boolean(user);
+  let membership: { is_staff: boolean } | null = null;
+  let grants: Array<{ client_id: string }> = [];
+  if (user) {
+    const [membershipResult, grantsResult] = await Promise.all([
+      db.from("app_users").select("is_staff").eq("user_id", user.id).maybeSingle(),
+      db.from("client_users").select("client_id").eq("user_id", user.id),
+    ]);
+    if (membershipResult.error) {
+      return NextResponse.json({ ok: false, error: membershipResult.error.message }, { status: 500 });
+    }
+    if (grantsResult.error) {
+      return NextResponse.json({ ok: false, error: grantsResult.error.message }, { status: 500 });
+    }
+    membership = membershipResult.data;
+    grants = grantsResult.data ?? [];
+
+    const decision = decideClientUser({
+      userExists: true,
+      isStaff: membership?.is_staff === true,
+      clientIds: grants.map((grant) => grant.client_id),
+      requestedClientId: clientId,
+    });
+    if (decision.kind === "staff-conflict") {
+      return refuse("staff_account_conflict",
+        "this email is a GroundTruth staff account and cannot be reassigned as a client user");
+    }
+    if (decision.kind === "client-conflict") {
+      return refuse("account_client_conflict",
+        "this email is already assigned to another GroundTruth client");
+    }
+  }
+
   if (!user) {
     /* email_confirm because AcqOS already confirmed this address at its own
        signup — making the client prove it twice is a step that teaches them
@@ -135,7 +179,9 @@ export async function POST(request: Request) {
   }
 
   const { error: memberError } = await db.from("app_users")
-    .upsert({ user_id: user!.id, email, is_staff: false }, { onConflict: "user_id" });
+    // Omitting is_staff preserves an existing value on conflict and uses the
+    // table's safe false default for a new row. It can never demote staff.
+    .upsert({ user_id: user!.id, email }, { onConflict: "user_id" });
   if (memberError) return NextResponse.json({ ok: false, error: memberError.message }, { status: 500 });
 
   const { error: grantError } = await db.from("client_users")
@@ -152,6 +198,7 @@ export async function POST(request: Request) {
     email,
     options: { redirectTo: `${site}/auth/callback` },
   });
+  const linkFields = magicLinkFields(link?.properties?.action_link, linkError?.message);
 
   return NextResponse.json({
     ok: true,
@@ -161,8 +208,7 @@ export async function POST(request: Request) {
     // Null rather than a failure: the grant is written and correct, and a link
     // can be reissued. Losing the access over an undeliverable link would be
     // the wrong trade.
-    signInLink: linkError ? null : link?.properties?.action_link ?? null,
-    linkError: linkError?.message ?? null,
+    ...linkFields,
     note: "no password is set. The link signs them in; they can set one afterwards.",
   }, { status: existed ? 200 : 201 });
 }

@@ -4,6 +4,8 @@ import { checkIntegrationKey, MISSING_INTEGRATION_KEY_MESSAGE } from "@/lib/inte
 import { validateFunnelSchema } from "@/lib/integration/schema";
 import { createAdminClient, MISSING_KEY_MESSAGE } from "@/lib/supabase/admin";
 import { FUNNEL_TAG } from "@/lib/supabase/read";
+import { decideOwnership } from "@/lib/integration/ownership";
+import { refuse } from "@/lib/integration/codes";
 
 export const runtime = "nodejs";
 
@@ -105,35 +107,31 @@ export async function POST(request: Request) {
    * "acme" produce the same handle, and the second push would silently replace
    * the first one's funnel.
    *
-   * So the payload may carry sourceClientId — the AcqOS clients.id — and when
-   * it does, it must match whoever claimed the handle. Mismatch is a 409, not
-   * an overwrite.
+   * So the payload must carry sourceClientId — the GU clients.id — and it must
+   * match whoever claimed the handle. Missing or malformed input is rejected
+   * by validation; a mismatch is a 409, not an overwrite.
    *
    * It only ever CHECKS. Binding happens in /api/integration/client-handle at
    * signup, and AcqOS were right to insist on that split: if the first push
    * could establish the binding, an unclaimed handle would still be racy in
    * precisely the window the claim exists to close.
    *
-   * Absent is allowed. shely and northsea_supply predate the wire and have no
-   * AcqOS id; refusing them would break the integration to fix a hazard they
-   * are not exposed to.
+   * Legacy clients can keep their existing rows and reports, but GU must claim
+   * their handle before it can replace their journey through this route.
    */
-  const sourceClientId = (schema as { sourceClientId?: string }).sourceClientId;
-  if (sourceClientId) {
-    const { data: owner, error: ownerError } = await db
-      .from("client_flags")
-      .select("source_client_id")
-      .eq("client_id", schema.clientId)
-      .maybeSingle();
-    if (ownerError) return NextResponse.json({ error: ownerError.message }, { status: 500 });
+  const { data: owner, error: ownerError } = await db
+    .from("client_flags")
+    .select("source_client_id")
+    .eq("client_id", schema.clientId)
+    .maybeSingle();
+  if (ownerError) return NextResponse.json({ error: ownerError.message }, { status: 500 });
 
-    if (owner?.source_client_id && owner.source_client_id !== sourceClientId) {
-      return NextResponse.json({
-        ok: false,
-        error: `handle '${schema.clientId}' is claimed by a different AcqOS client`,
-        hint: "claim the handle at /api/integration/client-handle before pushing a funnel",
-      }, { status: 409 });
-    }
+  const ownership = decideOwnership(owner, schema.sourceClientId);
+  if (ownership === "unclaimed") {
+    return refuse("handle_not_claimed", `handle '${schema.clientId}' has not been claimed by GU`);
+  }
+  if (ownership === "mismatch") {
+    return refuse("handle_mismatch", `handle '${schema.clientId}' is claimed by a different GU client`);
   }
 
   // A client that isn't here can be opened, but only on purpose. Without the

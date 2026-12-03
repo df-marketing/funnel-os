@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { checkIntegrationKey, MISSING_INTEGRATION_KEY_MESSAGE } from "@/lib/integration/auth";
 import { createAdminClient, MISSING_KEY_MESSAGE } from "@/lib/supabase/admin";
-import { decideClaim } from "@/lib/integration/claim";
 import { refuse } from "@/lib/integration/codes";
+import { sourceClientIdOf } from "@/lib/integration/ownership";
 
 export const runtime = "nodejs";
 
@@ -56,7 +56,6 @@ export const runtime = "nodejs";
 
 /** Same shape GT enforces everywhere else a client id is accepted. */
 const CLIENT_ID = /^[a-z0-9_-]+$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request: Request) {
   const key = checkIntegrationKey(request);
@@ -75,7 +74,7 @@ export async function POST(request: Request) {
   catch { return NextResponse.json({ ok: false, error: "body must be JSON" }, { status: 400 }); }
 
   const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
-  const sourceClientId = typeof body.sourceClientId === "string" ? body.sourceClientId.trim() : "";
+  const sourceClientId = sourceClientIdOf(body.sourceClientId);
 
   if (!CLIENT_ID.test(clientId)) {
     return NextResponse.json({
@@ -83,7 +82,7 @@ export async function POST(request: Request) {
       error: "clientId must be lowercase letters, numbers, underscores or hyphens",
     }, { status: 400 });
   }
-  if (!UUID.test(sourceClientId)) {
+  if (!sourceClientId) {
     // Required, not optional. A claim without it is the thing this exists to
     // prevent — a handle held by nobody in particular.
     return NextResponse.json({
@@ -92,55 +91,41 @@ export async function POST(request: Request) {
     }, { status: 400 });
   }
 
-  /* Two questions, and they fail differently: is this handle taken by someone
-     else, and does this AcqOS client already hold a different handle? The
-     second matters because the index enforces it and a bare constraint error
-     would tell AcqOS to re-mint, which would not help — re-minting produces
-     another handle for a client that already has one. */
-  const { data: rows, error: readError } = await db
-    .from("client_flags")
-    .select("client_id, source_client_id")
-    .or(`client_id.eq.${clientId},source_client_id.eq.${sourceClientId}`);
-  if (readError) {
-    return NextResponse.json({ ok: false, error: readError.message }, { status: 500 });
+  /* The function holds transaction-scoped advisory locks for both identities,
+     so two first claims cannot both read "free" and overwrite one another. */
+  const { data, error } = await db.rpc("claim_client_handle", {
+    p_client_id: clientId,
+    p_source_client_id: sourceClientId,
+  });
+  if (error) {
+    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
+  const decision = data as {
+    kind: "claimed" | "already_yours" | "handle_taken" | "source_holds_other";
+    adopted?: boolean;
+    heldHandle?: string;
+  };
 
-  const decision = decideClaim(rows ?? [], clientId, sourceClientId);
-
-  if (decision.kind === "handle-taken") {
+  if (decision.kind === "handle_taken") {
     return refuse("handle_taken",
       `handle '${clientId}' is already claimed by a different AcqOS client`);
   }
 
-  if (decision.kind === "source-holds-other") {
+  if (decision.kind === "source_holds_other") {
     return refuse("source_holds_other",
       `this AcqOS client already holds the handle '${decision.heldHandle}'`,
       { heldHandle: decision.heldHandle });
   }
 
-  if (decision.kind === "already-yours") {
+  if (decision.kind === "already_yours") {
     return NextResponse.json({ ok: true, clientId, claimed: false, alreadyYours: true });
-  }
-
-  /* Either no row, or a row that predates the wire and has no owner. Both are
-     claimable: a handle set by hand — shely's, for instance — is exactly the
-     case AcqOS wants to adopt rather than duplicate. Only the currency and name
-     are left alone, because a claim is not a schema push. */
-  const { error: writeError } = await db.from("client_flags").upsert({
-    client_id: clientId,
-    source_client_id: sourceClientId,
-    claimed_at: new Date().toISOString(),
-  }, { onConflict: "client_id" });
-
-  if (writeError) {
-    return NextResponse.json({ ok: false, error: writeError.message }, { status: 500 });
   }
 
   return NextResponse.json({
     ok: true,
     clientId,
     claimed: true,
-    adopted: decision.adopted,
+    adopted: decision.adopted === true,
     note: "handle reserved. The client is not visible until a funnel is pushed.",
   }, { status: 201 });
 }

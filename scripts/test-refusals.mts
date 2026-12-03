@@ -36,6 +36,8 @@ const FROZEN: Record<string, { status: number; recover: string }> = {
   source_holds_other: { status: 409, recover: "use-held-handle" },
   handle_not_claimed: { status: 404, recover: "claim-first" },
   handle_mismatch:    { status: 409, recover: "mint-new-handle" },
+  account_client_conflict: { status: 409, recover: "use-different-email" },
+  staff_account_conflict: { status: 409, recover: "use-non-staff-email" },
   /* Added 15 Sep 2026 alongside the freeze guard. Additive: AcqOS was told the
      shape before it shipped, and a caller that has never heard of it still
      handles every code it knew. CONTRACT_VERSION stays 1.
@@ -91,9 +93,9 @@ console.log("\nrecover is a closed set a caller can switch on");
 /* Enumerated, not counted. A new recover value is a real change for a caller
    switching on it with no default, so it fails here and has to be added by
    hand — even though the CODE that carries it is additive. */
-eq("the recovery vocabulary is exactly these four",
+eq("the recovery vocabulary is exactly the published set",
   [...new Set(REFUSAL_CODES.map((c) => REFUSALS[c].recover))].sort(),
-  ["claim-first", "import-first", "mint-new-handle", "use-held-handle"]);
+  ["claim-first", "import-first", "mint-new-handle", "use-different-email", "use-held-handle", "use-non-staff-email"]);
 
 console.log("\nthe helper cannot drift from the table");
 for (const code of REFUSAL_CODES) {

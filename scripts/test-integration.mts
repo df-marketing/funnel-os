@@ -6,6 +6,7 @@ import { localDay } from "../lib/import/csv";
 
 const valid = {
   clientId: "shely",
+  sourceClientId: "11111111-1111-4111-8111-111111111111",
   clientName: "Shely",
   source: "acqos",
   schemaVersion: 1,
@@ -79,6 +80,15 @@ assert.ok(opening.ok && opening.value.clientNote === "Webinar → offer", "clien
 
 const badFlag = validateFunnelSchema({ ...valid, createClient: "yes" });
 assert.equal(badFlag.ok, false, "createClient must be a boolean, not a truthy string");
+
+const missingOwner = validateFunnelSchema({ ...valid, sourceClientId: undefined });
+assert.equal(missingOwner.ok, false, "a funnel push without sourceClientId is refused");
+if (!missingOwner.ok) {
+  assert.ok(missingOwner.errors.some((e) => e.field === "sourceClientId"), "names the missing GU client id");
+}
+
+const malformedOwner = validateFunnelSchema({ ...valid, sourceClientId: "not-a-uuid" });
+assert.equal(malformedOwner.ok, false, "a malformed sourceClientId is refused");
 
 // Coverage — shely's real v_import_status on 2026-08-24. Ads reach the 31st;
 // attendance and sales stop on the 28th and leads on the 27th.

@@ -1,4 +1,5 @@
 import type { MetricKey } from "@/lib/funnel/spine";
+import { sourceClientIdOf } from "@/lib/integration/ownership";
 
 export const SOURCE_TYPES = ["meta", "google", "crm", "csv"] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
@@ -65,13 +66,8 @@ export type FunnelSchema = {
    * spelling and both sides have to mean the same thing.
    */
   currency: string | null;
-  /**
-   * The client's id in AcqOS. Optional, and only ever VERIFIED against whoever
-   * claimed the handle — never used to establish that claim, or an unclaimed
-   * handle is racy in the window /api/integration/client-handle exists to
-   * close. Absent for shely and northsea_supply, which predate the wire.
-   */
-  sourceClientId: string | null;
+  /** The GU clients.id that must already own this GT handle. */
+  sourceClientId: string;
   /**
    * The caller asserting it is opening a client that does not exist yet.
    * Without it an unknown clientId is a typo, not an onboarding.
@@ -121,6 +117,7 @@ export function validateFunnelSchema(input: unknown):
   const createClient = input.createClient;
   const currencyRaw = string(input.currency).toUpperCase();
   const currency = currencyRaw === "RM" ? "MYR" : currencyRaw;
+  const sourceClientId = sourceClientIdOf(input.sourceClientId);
 
   if (!CLIENT_ID.test(clientId)) {
     errors.push({ stage: null, field: "clientId", message: "must be lowercase letters, numbers, underscores or hyphens" });
@@ -131,6 +128,9 @@ export function validateFunnelSchema(input: unknown):
     errors.push({ stage: null, field: "schemaVersion", message: "must be integer 1" });
   }
   if (!validDateTime(generatedAt)) errors.push({ stage: null, field: "generatedAt", message: "must be an ISO date-time" });
+  if (!sourceClientId) {
+    errors.push({ stage: null, field: "sourceClientId", message: "is required and must be the GU clients.id UUID" });
+  }
   if (clientNote !== undefined && clientNote !== null && !string(clientNote)) {
     errors.push({ stage: null, field: "clientNote", message: "must be omitted, null, or non-empty text" });
   }
@@ -238,8 +238,7 @@ export function validateFunnelSchema(input: unknown):
       clientId, clientName,
       clientNote: clientNote === undefined || clientNote === null ? null : string(clientNote),
       currency: input.currency === undefined || input.currency === null ? null : currency,
-      sourceClientId: typeof input.sourceClientId === "string" && input.sourceClientId.trim()
-        ? input.sourceClientId.trim() : null,
+      sourceClientId: sourceClientId!,
       createClient: createClient === true,
       source: "acqos", schemaVersion: 1, generatedAt,
       stages: stages.sort((a, b) => a.order - b.order),
