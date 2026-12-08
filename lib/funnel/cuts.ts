@@ -14,7 +14,10 @@ export type Cut2 =
   | "variant" | "variantround"
   | "landing" | "landinground";
 
-const NEEDS_MONTHS = new Set(["month"]);
+// The monthly report is a read-only interpretation of the exact same month
+// cuts as By month. Keeping both addresses on this one source prevents the
+// report from silently introducing a second set of reporting arithmetic.
+const NEEDS_MONTHS = new Set(["month", "report", "investigate", "builder"]);
 /**
  * Whether this tab is in the sidebar is not decided here — see `cadencesFor`.
  * A product that runs in rounds offers By round; one that runs continuously

@@ -9,6 +9,10 @@ import { RoundJourney } from "@/components/RoundJourney";
 import { FormAnswersPanel } from "@/components/FormAnswersPanel";
 import { SpineChart } from "@/components/SpineChart";
 import { RoundAnalysis } from "@/components/RoundAnalysis";
+import { MonthlyReport } from "@/components/MonthlyReport";
+import { InvestigationWorkspace } from "@/components/InvestigationWorkspace";
+import { ReportBuilderWorkspace } from "@/components/ReportBuilderWorkspace";
+import { buildReportResults } from "@/lib/reporting/report-presentation";
 import { TopBar, JourneyStrip, SideNav, NotWired, PaneControls, WIRED } from "@/components/Shell";
 import { ImportPane, UnmatchedPane } from "@/components/DataPanes";
 import { AcqosPane } from "@/components/AcqosPane";
@@ -30,6 +34,8 @@ const TITLES: Record<string, [string, string]> = {
   acqos:       ["AcqOS", "The wire to the planning side: what it sent us, and what it reads back."],
   rules:       ["Rules", "What a campaign name or a source column means. Change one and every past round restates \u2014 nothing is re-imported."],
   month:       ["By month", "Management's first question. Metrics down, months across — the same spine as every other view."],
+  report:      ["Monthly report", "A read-only monthly reporting workflow: results first, evidence next, client communication last."],
+  investigate: ["Investigation", "Internal evidence matrix across the variables GT can measure for the selected month."],
   week:        ["By week", "For a product that runs continuously. Weeks are always there; rounds only exist when one runs."],
   round:       ["By round", "One column per round. Adding 0826-02 adds a column, not a formula."],
   source:      ["By source", "Paid, organic, AOAI and unattributed — under the active credit rule."],
@@ -75,6 +81,9 @@ export default async function Page({
     asset?: string;
     mode?: string; objective?: string; vs?: string; roundMetric?: string;
     reporting?: string; analysisRound?: string; analysisMetric?: string;
+    reportMonth?: string;
+    investigateMetric?: string;
+    investigateMode?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -486,6 +495,22 @@ export default async function Page({
               />
             </>
           ) : null}
+
+          {view === "report" ? <MonthlyReport data={data} clientId={current.client_id}
+            currency={current.currency} params={routeParams} staff={access.staff} /> : null}
+
+          {view === "investigate" ? <InvestigationWorkspace data={data} clientId={current.client_id}
+            currency={current.currency} params={routeParams} /> : null}
+
+          {view === "builder" ? <ReportBuilderWorkspace clientId={current.client_id}
+            months={data.byMonth.map((cut) => ({ key: cut.cut_key, label: cut.cut_label }))}
+            initialMonth={routeParams.reportMonth}
+            results={buildReportResults({
+              clientId: current.client_id, clientName: current.client_name ?? current.client_id,
+              currency: current.currency, reportMonth: routeParams.reportMonth,
+              stages: data.stages, vocabulary: data.vocabulary, byMonth: data.byMonth,
+              baseline: data.baseline, filter: data.filter,
+            })} /> : null}
 
           {view === "week" && !showGraph && !previewPeriod ? (
             <>

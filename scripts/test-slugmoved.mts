@@ -17,9 +17,9 @@
  * not fail before the SQL is applied.
  */
 import { createClient } from "@supabase/supabase-js";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
-for (const l of readFileSync(".env.local", "utf8").split("\n")) {
+for (const l of (existsSync(".env.local") ? readFileSync(".env.local", "utf8") : "").split("\n")) {
   const m = l.match(/^([A-Z_]+)=(.*)$/);
   if (m) process.env[m[1]] ??= m[2].replace(/^["']|["']$/g, "");
 }

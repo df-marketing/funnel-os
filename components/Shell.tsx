@@ -71,11 +71,11 @@ const href = (client: string, view: string, f?: FilterKey, o?: ReportingViewOpts
  * sidebar. Cadence decides the sidebar — see `cadencesFor` in data.ts — and a
  * URL for the wrong spine is redirected to the right one rather than 404'd.
  */
-export const FIXED_VIEWS = ["import", "unmatched", "rules", "month", "week", "round", "source", "roundsource", "analysis"];
+export const FIXED_VIEWS = ["import", "unmatched", "rules", "month", "report", "investigate", "builder", "week", "round", "source", "roundsource", "analysis"];
 
 /** Which tabs are wired to real Supabase data today. Everything else says so. */
 export const WIRED = new Set([
-  "month", "week", "round", "source", "roundsource",
+  "month", "report", "investigate", "builder", "week", "round", "source", "roundsource",
   // "lp" joined this the moment it got a dimension to compare — it was the one
   // stage tab with compare_dimension NULL, and the screen said so.
   "targeting", "ads", "lp", "class", "preview", "middle",
@@ -595,6 +595,10 @@ export function SideNav({
         × source stays — the cross-tab is a different question.
       */}
       {item("roundsource", "Round × source")}
+
+      <div className="nav-group">Report</div>
+      {item("report", "1 · Monthly results")}
+      {staff ? <>{item("investigate", "2 · Investigation")}{item("builder", "3 · Report builder")}</> : null}
 
       <div className="nav-group">
         Compare <span className="derived">one per journey stage</span>

@@ -95,7 +95,7 @@ export function mayRead(access: Access, clientId: string): boolean {
 /* "rules" joins them for a sharper reason than the other three: a rule decides
    which source a lead is credited to, so a client able to edit their own would
    be able to move their own revenue between columns. */
-export const STAFF_ONLY_VIEWS = new Set(["import", "unmatched", "acqos", "rules"]);
+export const STAFF_ONLY_VIEWS = new Set(["import", "unmatched", "acqos", "rules", "investigate", "builder"]);
 
 export function mayUseStaffView(access: Access, view: string): boolean {
   return !STAFF_ONLY_VIEWS.has(view) || access.staff;

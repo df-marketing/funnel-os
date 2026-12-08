@@ -23,12 +23,16 @@
     "test:rounds": "npx --yes tsx@4 scripts/test-rounds.mts",
     "test:detect": "npx --yes tsx@4 scripts/test-detect.mts",
     "test:meta-dynamic": "npx --yes tsx@4 scripts/test-meta-dynamic.mts",
-    "test:date-input": "npx --yes tsx@4 scripts/test-date-input.mts"
+    "test:date-input": "npx --yes tsx@4 scripts/test-date-input.mts",
+    "test:monthly-report": "npx --yes tsx@4 scripts/test-monthly-report.mts",
+    "test:report-powerpoint": "npx --yes tsx@4 scripts/test-report-powerpoint.mts",
+    "test:report-workflow": "npx --yes tsx@4 scripts/test-report-workflow.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.0",
     "@supabase/supabase-js": "^2.45.0",
     "next": "^15.0.0",
+    "pptxgenjs": "^3.12.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "read-excel-file": "9.3.20",

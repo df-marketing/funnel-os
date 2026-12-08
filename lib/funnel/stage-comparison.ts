@@ -6,7 +6,7 @@ export type LegacyComparison = "targeting" | "ads" | "lp" | "class" | "preview" 
 const PREFIX = "compare:";
 const FIXED = new Set([
   "import", "unmatched", "acqos", "rules", "forms",
-  "month", "week", "round", "source", "roundsource", "analysis",
+  "month", "report", "investigate", "builder", "week", "round", "source", "roundsource", "analysis",
 ]);
 export const isFixedReportingView = (view: string) => FIXED.has(view);
 

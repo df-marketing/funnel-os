@@ -60,6 +60,9 @@ export type Cut = {
   group_key?: string | null;
   group_label?: string | null;
   group_sub?: string | null;
+  /** Present on round-aware comparison views. Used only for chronological
+   * display; the database remains the owner of period membership. */
+  start_date?: string | null;
 };
 
 export type ImportStatus = {
@@ -236,6 +239,10 @@ export type SourceOption = { bucket: string; ord: number; note: string | null; l
 type RoundSchedule = { round_id: string; code: string | null; start_date: string; end_date: string };
 
 export type Dashboard = {
+  /** The resolved client + global measurement vocabulary used by every
+   * journey-driven reporting surface. Exposing the already-loaded value keeps
+   * Report Builder on the same mapping contract as Monthly Report and By Round. */
+  vocabulary: JourneyVocabulary | null;
   reportingPreview?: {
     vocabulary: JourneyVocabulary | null;
     analysis?: {
@@ -307,7 +314,7 @@ export type Dashboard = {
 };
 
 const EMPTY: Omit<Dashboard, "error" | "errorHint" | "view"> = {
-  clients: [], stages: [], comparison: null, strip: [], total: null, baseline: null,
+  clients: [], stages: [], vocabulary: null, comparison: null, strip: [], total: null, baseline: null,
   products: [], channels: [], countries: [], sources: [], audiences: [], periods: [], filter: NO_FILTER, cadences: ["round"],
   byMonth: [], byWeek: [], byRound: [], byAdset: [], bySource: [], byRoundSource: [], byVariant: [], byLanding: [],
   byAd: [], bySession: [], byOffer: [], thisRound: [],
@@ -419,7 +426,7 @@ const loadChrome = unstable_cache(
   { tags: [FUNNEL_TAG], revalidate: 3600 },
 );
 
-const reportingScope = (id: string, f: FilterKey) => ({
+export const reportingScope = (id: string, f: FilterKey) => ({
   p_client: id, p_product: f.product, p_channel: f.channel, p_country: f.country,
   p_source: f.source, p_audience: f.audience, p_attribution: f.attribution, p_periods: f.periods,
 });
@@ -996,6 +1003,7 @@ async function build(
     filter: effectiveFilter,
     cadences,
     stages: chrome.stages,
+    vocabulary,
     comparison,
     strip,
     imports: chrome.imports,
