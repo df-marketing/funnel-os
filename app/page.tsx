@@ -71,6 +71,7 @@ export default async function Page({
   searchParams: Promise<{
     client?: string; view?: string;
     product?: string; channel?: string; country?: string; source?: string; audience?: string; attribution?: string; periods?: string;
+    roundBasis?: string;
     asset?: string;
     mode?: string; objective?: string; vs?: string; roundMetric?: string;
     reporting?: string; analysisRound?: string; analysisMetric?: string;
@@ -90,6 +91,7 @@ export default async function Page({
     source: params.source || null,
     audience: params.audience || null,
     attribution: params.attribution === "entry_paid" || params.attribution === "last_touch" || params.attribution === "last_paid" || params.attribution === "even_split" ? params.attribution : "entry",
+    roundBasis: params.roundBasis === "event" ? "event" : "acquisition",
     periods: params.periods || null,
     // Which single asset the ads and targeting tabs are drilled into. Absent
     // means all of them, which is what those tabs have always shown.
@@ -107,7 +109,7 @@ export default async function Page({
     const q = new URLSearchParams();
     q.set("client", params.client ?? "");
     if (params.view) q.set("view", params.view);
-    for (const k of ["product", "channel", "country", "source", "audience", "attribution", "periods", "mode", "objective", "vs"] as const) {
+    for (const k of ["product", "channel", "country", "source", "audience", "attribution", "periods", "roundBasis", "mode", "objective", "vs"] as const) {
       const v = params[k];
       if (v) q.set(k, v);
     }

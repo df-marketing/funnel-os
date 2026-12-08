@@ -44,6 +44,16 @@ export async function RoundJourney({ data, clientId, currency, params, reporting
   });
   const table = completeRoundSpine(projection, { stages, baseline, total, cuts, spine: SPINE });
   const graph = params.mode === "graph";
+  const eventBasis = data.filter.roundBasis === "event";
+  const basisExplanation = eventBasis ? {
+    label: "Occurred during this round",
+    summary: "Use Event date to see when each imported journey event actually happened.",
+    detail: "GT matches the event date to the selected client's configured round windows. Events outside every configured round are not forced into a round column.",
+  } : {
+    label: "Attributed to this round",
+    summary: "Use Acquisition to see which round originally produced the customer and their later outcomes.",
+    detail: "Later journey events stay credited to the acquisition round selected by GT's existing attribution rules.",
+  };
   const selected = projection.choices.find((c) => c.key === params.roundMetric)
     ?? projection.choices.find((c) => projection.cuts.some((cut) => cut.m[c.key] != null))
     ?? projection.choices[0];
@@ -53,6 +63,13 @@ export async function RoundJourney({ data, clientId, currency, params, reporting
     q.set("client", clientId); q.set("view", "round"); q.set("mode", mode);
     if (clearAsset) q.delete("asset");
     if (metric) q.set("roundMetric", metric);
+    return `/?${q}`;
+  };
+  const basisHref = (basis: "acquisition" | "event") => {
+    const q = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) if (value && (key !== "reporting" || reportingPreview)) q.set(key, value);
+    q.set("client", clientId); q.set("view", "round");
+    if (basis === "event") q.set("roundBasis", "event"); else q.delete("roundBasis");
     return `/?${q}`;
   };
   // Reuse the existing plot geometry, with its one outcome slot populated
@@ -69,6 +86,13 @@ export async function RoundJourney({ data, clientId, currency, params, reporting
   }
   return <>
     <div className="pane-controls">
+      <div className="vs"><div className="vs-row">
+        <span className="filter-label">Round basis</span>
+        <div className="filter-opts">
+          <Link href={basisHref("acquisition")} className="filter-opt" aria-pressed={!eventBasis}>Acquisition</Link>
+          <Link href={basisHref("event")} className="filter-opt" aria-pressed={eventBasis}>Event date</Link>
+        </div>
+      </div></div>
       <div className="seg small" role="group" aria-label="View">
         <Link href={href("table")} aria-pressed={!graph}>Table</Link>
         <Link href={href("graph")} aria-pressed={graph}>Graph</Link>
@@ -85,17 +109,22 @@ export async function RoundJourney({ data, clientId, currency, params, reporting
         </div>
       </div></div> : null}
     </div>
-    <div className="pane-head"><h1>By round</h1><p>Configured journey stages, one column per round.</p></div>
+    <div className="pane-head"><h1>By round</h1><p>Choose how journey outcomes are assigned to rounds. The selected basis applies to both the table and graph.</p></div>
+    <div className="basis-explainer" role="note" aria-label={"Current round basis: " + basisExplanation.label}>
+      <span className="basis-explainer-label">Current view · {basisExplanation.label}</span>
+      <strong>{basisExplanation.summary}</strong>
+      <p>{basisExplanation.detail}</p>
+    </div>
     {!projection.choices.length ? <div className="notice info">No journey stages are configured.</div> : null}
     {projection.unavailable.length ? <div className="notice info">
       <span className="ico">?</span><div>{projection.unavailable.map((message) =>
         <p key={message}>{message}</p>)}</div>
     </div> : null}
     {graph ? model ? <SpineChart title="Input against outcome"
-      sub={`ad spend against ${selected?.label ?? "configured stage"}`} cuts={projection.cuts}
+      sub={`ad spend against ${selected?.label ?? "configured stage"} · ${eventBasis ? "event date" : "acquisition"} basis`} cuts={projection.cuts}
       vs="leads" model={model} reportingPreview={reportingPreview} currency={currency} elsewhere={data.elsewhere}
       notice="The Table view shows the Total and Baseline separately; neither is plotted as a round." /> : null :
-      <SpineTable title="Round comparison" sub="configured journey and calculated metrics · one column per round"
+      <SpineTable title="Round comparison" sub={`configured journey and calculated metrics · ${eventBasis ? "event date" : "acquisition"} basis`}
         rows={table.rows} reportingPreview={reportingPreview} baseline={table.baseline} total={table.total}
         cuts={table.cuts} currency={currency}
         note="Configured journey stages keep their client-supplied names. Percentages and unit economics use the same calculated metric spine as By month; unavailable measurements remain — and measured zero remains 0." />}

@@ -29,6 +29,7 @@ const href = (client: string, view: string, f?: FilterKey, o?: ReportingViewOpts
   if (f?.audience) q.set("audience", f.audience);
   if (f?.attribution && f.attribution !== "entry") q.set("attribution", f.attribution);
   if (f?.periods) q.set("periods", f.periods);
+  if (view === "round" && f?.roundBasis === "event") q.set("roundBasis", "event");
   /*
     The asset does NOT follow you to another tab.
     Product, channel, country and period mean the same thing everywhere, so they

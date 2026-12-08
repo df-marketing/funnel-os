@@ -164,6 +164,15 @@ export type FilterKey = {
   /** The one credit rule used by every report on this screen. */
   attribution: "entry" | "entry_paid" | "last_touch" | "last_paid" | "even_split";
   /**
+   * Which round owns a downstream event on the By round screen.
+   *
+   * Acquisition preserves the established attribution report: attendance and
+   * sales follow the round credited by the selected attribution model. Event
+   * matches the event's actual date to the configured round date windows.
+   * This is display/query state only; it never rewrites an imported event.
+   */
+  roundBasis: "acquisition" | "event";
+  /**
    * The chosen periods, as their own dates: "2026-05-13..2026-05-28,2026-07-01..2026-07-30".
    * A set like the four above, so May and July can be read without June. The
    * database tests each round for overlap with ANY member. Null is all time.
@@ -187,7 +196,7 @@ export type FilterKey = {
 
 export const NO_FILTER: FilterKey = {
   product: null, channel: null, country: null, source: null, audience: null,
-  attribution: "entry", periods: null, asset: null,
+  attribution: "entry", roundBasis: "acquisition", periods: null, asset: null,
 };
 
 export type Product = {
@@ -420,8 +429,9 @@ const reportingScope = (id: string, f: FilterKey) => ({
 const loadReportingTotal = unstable_cache(
   async (id: string, f: FilterKey) => {
     const db = createReadClient();
-    const read = await db.rpc("fo_cut", { p_view: "v_metrics_total", ...reportingScope(id, f) });
-    return (ok(read, "v_metrics_total") as Cut[] | null)?.[0] ?? null;
+    const view = f.roundBasis === "event" ? "v_metrics_event_total" : "v_metrics_total";
+    const read = await db.rpc("fo_cut", { p_view: view, ...reportingScope(id, f) });
+    return (ok(read, view) as Cut[] | null)?.[0] ?? null;
   },
   ["funnel-reporting-total"],
   { tags: [FUNNEL_TAG], revalidate: 64800 },
@@ -497,15 +507,19 @@ const VIEW_FOR: Record<Cut2, string> = {
   landinground:"v_metrics_by_lp_round",
 };
 
+const metricsView = (cut: Cut2, f: FilterKey): string =>
+  cut === "round" && f.roundBasis === "event" ? "v_metrics_by_event_round" : VIEW_FOR[cut];
+
 const loadMetrics = unstable_cache(
   async (id: string, cut: Cut2, f: FilterKey) => {
     const db = createReadClient();
     const scope = reportingScope(id, f);
+    const eventRound = cut === "round" && f.roundBasis === "event";
 
     const [baseline, columns] = await Promise.all([
-      db.rpc("fo_cut", { p_view: "v_metrics_baseline", ...scope }),
+      db.rpc("fo_cut", { p_view: eventRound ? "v_metrics_event_baseline" : "v_metrics_baseline", ...scope }),
       db.rpc("fo_cut", {
-        p_view: VIEW_FOR[cut],
+        p_view: metricsView(cut, f),
         ...scope,
         // the two offer tabs are one view told apart by a product filter
         p_offer: cut === "preview" || cut === "middle" ? cut : null,
@@ -534,7 +548,7 @@ const loadMetrics = unstable_cache(
       const wide = { ...scope, p_periods: null };
       const companion = ROUND_COMPANION[cut];
       const probe = await db.rpc("fo_cut", {
-        p_view: companion ?? VIEW_FOR[cut],
+        p_view: companion ?? metricsView(cut, f),
         ...wide,
         p_offer: cut === "preview" || cut === "middle" ? cut : null,
       });
