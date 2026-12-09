@@ -11,7 +11,7 @@
  * correct, and moves every per-round figure. Nothing on screen says so. That is
  * what these assertions are protecting.
  */
-import { checkRound, checkRoundEdit, suggestNextCode, roundIdFor, type ExistingRound } from "../lib/funnel/rounds";
+import { checkRound, checkRoundEdit, paginateRounds, suggestNextCode, roundIdFor, type ExistingRound } from "../lib/funnel/rounds";
 
 let pass = 0, fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -360,6 +360,25 @@ console.log("\nthe id is global, the code is not");
   eq("i-Care's three codes all land beside Shely's rather than on them",
     july.map((c) => roundIdFor(c, "icare", [...SHELY_IDS, ...july])),
     ["icare-0726-01", "icare-0726-02", "icare-0726-03"]);
+}
+
+console.log("\nround editor pagination");
+{
+  const many = Array.from({ length: 25 }, (_, index): ExistingRound => ({
+    round_id: `r-${String(index + 1).padStart(2, "0")}`,
+    code: `1226-${String(index + 1).padStart(2, "0")}`,
+    start_date: `2026-12-${String(Math.min(index + 1, 28)).padStart(2, "0")}`,
+    end_date: `2026-12-${String(Math.min(index + 2, 28)).padStart(2, "0")}`,
+    market: "MY", product_id: "product",
+  }));
+  const second = paginateRounds(many, 2, 6);
+  eq("six rounds per editor page", second.rounds.length, 6);
+  eq("page metadata remains exact", [second.page, second.totalPages, second.totalRounds], [2, 5, 25]);
+  eq("the second page starts at the seventh supplied round", second.rounds[0].round_id, "r-07");
+  const found = paginateRounds(many, 1, 6, "1226-19");
+  eq("search reaches a round outside the first page", [found.totalRounds, found.rounds[0].round_id], [1, "r-19"]);
+  eq("an out-of-range page is clamped", paginateRounds(many, 99, 6).page, 5);
+  eq("page size is capped", paginateRounds(many, 1, 100).pageSize, 20);
 }
 
 console.log(`\n  ${pass} passed, ${fail} failed\n`);

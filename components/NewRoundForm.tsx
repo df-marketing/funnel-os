@@ -51,6 +51,11 @@ export function NewRoundForm({ client }: { client: string }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [rounds, setRounds] = useState<Existing[]>([]);
+  const [roundPage, setRoundPage] = useState(1);
+  const [roundPages, setRoundPages] = useState(1);
+  const [roundTotal, setRoundTotal] = useState(0);
+  const [roundQuery, setRoundQuery] = useState("");
+  const [roundSearch, setRoundSearch] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [markets, setMarkets] = useState<string[]>([]);
 
@@ -81,10 +86,19 @@ export function NewRoundForm({ client }: { client: string }) {
     if (!open || loaded) return;
     let cancelled = false;
     (async () => {
-      const res = await fetch(`/api/rounds?clientId=${encodeURIComponent(client)}`);
+      const params = new URLSearchParams({
+        clientId: client,
+        page: String(roundPage),
+        pageSize: "6",
+      });
+      if (roundSearch) params.set("q", roundSearch);
+      const res = await fetch(`/api/rounds?${params}`);
       const data = await res.json().catch(() => null);
       if (cancelled || !data?.ok) { setProblem("Could not read this client's rounds."); return; }
       setRounds(data.rounds ?? []);
+      setRoundPage(data.pagination?.page ?? 1);
+      setRoundPages(data.pagination?.totalPages ?? 1);
+      setRoundTotal(data.pagination?.totalRounds ?? 0);
       setProducts(data.products ?? []);
       setMarkets(data.markets ?? []);
       setClaimed(data.claimedCampaigns ?? []);
@@ -94,7 +108,7 @@ export function NewRoundForm({ client }: { client: string }) {
       setLoaded(true);
     })();
     return () => { cancelled = true; };
-  }, [open, loaded, client]);
+  }, [open, loaded, client, roundPage, roundSearch]);
 
   /* The week and the class date follow the start, because every round so far is
      seven days with the class on the last. Both stay editable — this is the
@@ -177,6 +191,7 @@ export function NewRoundForm({ client }: { client: string }) {
           ? `${data.code} created. It can take imports now.`
           : `${data.code} already existed with these dates — nothing changed.`);
       reset();
+      if (!editing) setRoundPage(1);
       setLoaded(false);           // re-read, so the list and suggestion move on
       router.refresh();
     } catch {
@@ -212,9 +227,33 @@ export function NewRoundForm({ client }: { client: string }) {
         </button>
       </div>
 
-      {rounds.length > 0 && (
+      {(rounds.length > 0 || !!roundSearch) && (
+        <>
+        <div className="nr-tools">
+          <form className="nr-search" onSubmit={(e) => {
+            e.preventDefault();
+            setRoundPage(1); setRoundSearch(roundQuery.trim()); setLoaded(false);
+          }}>
+            <input aria-label="Search rounds" value={roundQuery}
+              onChange={(e) => setRoundQuery(e.target.value)}
+              placeholder="Search code or date" />
+            <button type="submit">Search</button>
+            {roundSearch && <button type="button" onClick={() => {
+              setRoundQuery(""); setRoundSearch(""); setRoundPage(1); setLoaded(false);
+            }}>Clear</button>}
+          </form>
+          <div className="nr-page" aria-label="Round pages">
+            <button type="button" disabled={roundPage <= 1} onClick={() => {
+              setRoundPage((page) => page - 1); setLoaded(false);
+            }}>← Newer</button>
+            <span>Page {roundPage} of {roundPages} · {roundTotal} round{roundTotal === 1 ? "" : "s"}</span>
+            <button type="button" disabled={roundPage >= roundPages} onClick={() => {
+              setRoundPage((page) => page + 1); setLoaded(false);
+            }}>Older →</button>
+          </div>
+        </div>
         <div className="nr-list">
-          {rounds.slice(0, 6).map((r) => {
+          {rounds.map((r) => {
             const c = r.code ?? r.round_id;
             return (
               <span key={c} className={c === editing ? "nr-pill on" : "nr-pill"}>
@@ -225,9 +264,14 @@ export function NewRoundForm({ client }: { client: string }) {
             );
           })}
         </div>
+        </>
       )}
 
-      <form onSubmit={submit}>
+      {rounds.length === 0 && roundSearch && (
+        <div className="nr-empty">No rounds match “{roundSearch}”.</div>
+      )}
+
+      <form className="nr-main-form" onSubmit={submit}>
         <div className="nr-grid">
           <label>
             <span>Round code</span>

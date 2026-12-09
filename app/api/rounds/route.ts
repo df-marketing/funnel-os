@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { requireStaff } from "@/lib/auth/access";
 import { createAdminClient, MISSING_KEY_MESSAGE } from "@/lib/supabase/admin";
 import { FUNNEL_TAG } from "@/lib/supabase/read";
-import { checkRound, checkRoundEdit, suggestNextCode, roundIdFor, type ExistingRound } from "@/lib/funnel/rounds";
+import { checkRound, checkRoundEdit, paginateRounds, suggestNextCode, roundIdFor, type ExistingRound } from "@/lib/funnel/rounds";
 
 export const runtime = "nodejs";
 
@@ -128,7 +128,8 @@ export async function GET(request: Request) {
   const denied = await requireStaff();
   if (denied) return denied;
 
-  const clientId = new URL(request.url).searchParams.get("clientId");
+  const url = new URL(request.url);
+  const clientId = url.searchParams.get("clientId");
   if (!clientId) return NextResponse.json({ ok: false, error: "clientId is required" }, { status: 400 });
 
   const db = createAdminClient();
@@ -143,11 +144,23 @@ export async function GET(request: Request) {
   if (roundsResult.error) return NextResponse.json({ ok: false, error: roundsResult.error.message }, { status: 500 });
 
   const rounds = (roundsResult.data ?? []) as ExistingRound[];
+  const page = paginateRounds(
+    rounds,
+    Number(url.searchParams.get("page") ?? 1),
+    Number(url.searchParams.get("pageSize") ?? 6),
+    url.searchParams.get("q") ?? "",
+  );
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
 
   return NextResponse.json({
     ok: true,
-    rounds: rounds.slice(0, 8),
+    rounds: page.rounds,
+    pagination: {
+      page: page.page,
+      pageSize: page.pageSize,
+      totalRounds: page.totalRounds,
+      totalPages: page.totalPages,
+    },
     /* Every campaign already claimed, and by which round. The form shows this
        so an operator pasting a column of names can see the one that collides
        before submitting, rather than being told by a 409. */

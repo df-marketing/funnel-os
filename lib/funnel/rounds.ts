@@ -57,6 +57,42 @@ export type ExistingRound = {
   campaigns?: string[] | null;
 };
 
+export type RoundPage = {
+  rounds: ExistingRound[];
+  page: number;
+  pageSize: number;
+  totalRounds: number;
+  totalPages: number;
+};
+
+/**
+ * One compact page for the round editor. The full list remains available to
+ * validation and campaign ownership checks; only the rows drawn as editable
+ * pills are paged. Search deliberately covers identity and both window dates,
+ * which are the three things an operator can see in that list.
+ */
+export function paginateRounds(
+  rounds: ExistingRound[],
+  requestedPage: number,
+  requestedPageSize: number,
+  query = "",
+): RoundPage {
+  const pageSize = Number.isInteger(requestedPageSize)
+    ? Math.min(20, Math.max(1, requestedPageSize))
+    : 6;
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? rounds.filter((round) => [round.code, round.round_id, round.start_date, round.end_date]
+        .some((value) => (value ?? "").toLowerCase().includes(needle)))
+    : rounds;
+  const totalRounds = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalRounds / pageSize));
+  const page = Math.min(totalPages, Math.max(1,
+    Number.isInteger(requestedPage) ? requestedPage : 1));
+  const offset = (page - 1) * pageSize;
+  return { rounds: filtered.slice(offset, offset + pageSize), page, pageSize, totalRounds, totalPages };
+}
+
 export type Verdict =
   | { kind: "ok"; round: RoundInput }
   | { kind: "identical"; round: RoundInput }
