@@ -1,6 +1,6 @@
 # GU → GT ← GS integration readiness
 
-Status: **code-ready for isolated database verification; disabled and not deployed**.
+Status: **verified against an isolated GT database; disabled and not deployed**.
 
 This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx` without changing existing imports, reports, client handles or production data.
 
@@ -10,7 +10,7 @@ This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx`
 - Base commit: `2a40f3f2798f89676461be06302d6afaead492ce`
 - Integration branch: `codex/gu-gt-gs-integration`
 - Runtime inspected: Node.js 24.22.3, Next.js 15, Supabase JS 2.45
-- Test backend: unavailable at implementation time (Docker stopped; local ports 56321 and 3001 closed)
+- Test backend: isolated Supabase API `127.0.0.1:56321`, database `127.0.0.1:56322`; isolated GT app `127.0.0.1:3002`
 - Production: not read, modified, migrated or deployed
 
 ## Stable identity crosswalk
@@ -19,8 +19,8 @@ GT reporting continues to use the claimed GT handle (`clientId`). A GU UUID or G
 
 | Company | GU `clients.id` | GT claimed handle | GS staging tenant ID | Binding enabled |
 |---|---|---|---|---|
-| Test Company A | pending from GU laptop | pending | pending from GS laptop | no |
-| Test Company B | pending from GU laptop | pending | pending from GS laptop | no |
+| Test Company A | `11111111-1111-4111-8111-111111111111` | `integration_test_a` | `gs-tenant-a` | no (returned to disabled after test) |
+| Test Company B | `22222222-2222-4222-8222-222222222222` | `integration_test_b` | `gs-tenant-b` | no (returned to disabled after test) |
 
 The isolated GT database stores transport authorization in `integration_source_bindings`:
 
@@ -145,19 +145,14 @@ Successful responses return:
 
 ## Verification still required with the other laptops
 
-1. Fill and agree the Company A/B crosswalk above.
-2. Start isolated GU and GT backends and use dummy GS staging companies only.
-3. Apply only `20261209120000_versioned_integration_event_ingestion.sql` to isolated GT.
-4. Add disabled bindings, verify they refuse, then enable only the two dummy bindings.
-5. Send one GU enquiry for A and B and verify the canonical row, receipt, projected `events` row and GT reports.
-6. Replay exact GU requests; relay the same original event through GS; verify one measured fact.
-7. Exercise changed payload, unknown binding, tenant mismatch, malformed request, wrong key, downtime and recovery.
-8. Run affected import, round, filter, graph, diagnostic, permission, report review and PPTX regressions.
-9. Record workbook tests and evidence before any release decision.
+1. GU must finish its isolated producer/outbox work and agree the real staging crosswalk with GT and GS.
+2. Run one coordinated Company A/B delivery from the actual isolated GU and GS applications, rather than GT's contract harness.
+3. Exercise wrong key, producer downtime and recovery across the real three-process path.
+4. Record the coordinated evidence against the workbook before any push, migration or release decision.
 
 ## Local code and regression results
 
-These checks ran against the isolated worktree. They do not substitute for the database-backed Company A/B test above.
+These checks ran against the isolated worktree and local GT database. They do not substitute for the final coordinated three-laptop test.
 
 | Workbook GT continuity area | Check | Result |
 |---|---|---|
@@ -175,9 +170,12 @@ These checks ran against the isolated worktree. They do not substitute for the d
 | GT-13 finding review | `test:report-workflow` | passed |
 | GT-14 PowerPoint export | `test:report-powerpoint` | passed |
 | GT-15 ownership/handoff boundary | `test:integration-events` | passed |
+| GT-15 database-backed handoff | `test:integration-events-db` | passed: disabled gate, A/B isolation, GU retry, GS relay dedupe, changed-payload conflict, correction lineage, pending round, actuals reconciliation |
 | Whole application | `npm run typecheck`, `npm run build` | passed; `/api/integration/events` present in build |
 
-Database DDL execution, saved-fact verification and resulting-report reconciliation remain blocked until the isolated GT Supabase stack is available.
+Only `20261209120000_versioned_integration_event_ingestion.sql` was applied to the isolated GT database. The RPC is executable by `service_role` (and its owning `postgres` role), not by `anon` or `authenticated`. Each completed harness run produced exactly one counted lead projection per test company, with retries/relays deduplicated, correction predecessors preserved as `superseded`, unresolved events retained as `pending_round`, and transport receipts retained. All four test bindings were returned to `enabled=false` afterward.
+
+The sandbox restore lacked the normal server-side read grants on existing GT tables. Read-only `service_role` access was restored locally so the existing `/api/integration/actuals` route could be exercised; no production permissions changed. The route was also updated to pass the complete current `fo_cut` signature, avoiding ambiguity while older and newer overloads coexist during a rolling migration.
 
 ## Rollback
 

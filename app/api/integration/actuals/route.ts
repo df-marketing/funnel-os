@@ -71,7 +71,23 @@ export async function GET(request: Request) {
     db.from("client_journey_config")
       .select("stage_order, stage_slug, stage_metric, source_type")
       .eq("client_id", clientId).order("stage_order"),
-    db.rpc("fo_cut", { p_view: "v_metrics_total", p_client: clientId, p_product: product, p_channel: channel, p_from: from, p_to: to, p_offer: null }),
+    // Pass the complete current signature. Some GT databases retain the older
+    // ten-argument overload during a rolling migration; omitting the final
+    // filters makes PostgREST unable to choose between the two functions.
+    db.rpc("fo_cut", {
+      p_view: "v_metrics_total",
+      p_client: clientId,
+      p_product: product,
+      p_channel: channel,
+      p_from: from,
+      p_to: to,
+      p_offer: null,
+      p_country: null,
+      p_source: null,
+      p_periods: null,
+      p_audience: null,
+      p_attribution: null,
+    }),
     db.from("v_import_status")
       .select("source, imported_at, coverage_start, coverage_end, is_stale, days_behind")
       .eq("client_id", clientId).order("source"),
