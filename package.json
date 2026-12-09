@@ -15,6 +15,7 @@
     "test:access": "npx --yes tsx@4 scripts/test-access.mts",
     "test:claim": "npx --yes tsx@4 scripts/test-claim.mts",
     "test:client-integration": "npx --yes tsx@4 scripts/test-client-integration-contract.mts",
+    "test:integration-events": "npx --yes tsx@4 scripts/test-integration-events.mts",
     "test:period": "npx --yes tsx@4 scripts/test-period.mts",
     "test:rules": "npx --yes tsx@4 scripts/test-rules.mts",
     "test:finalised": "npx --yes tsx@4 scripts/test-finalised.mts",
