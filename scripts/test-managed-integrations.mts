@@ -61,5 +61,10 @@ assert.match(migration, /revoke all on integration_credentials from public, anon
 assert.match(migration, /grant select, insert, update on integration_credentials to service_role/, "credential operations remain server-side");
 assert.match(migration, /integration_sync_streams/, "durable checkpoint and health state is represented per stream");
 assert.match(migration, /integration_entity_mappings/, "tenant-scoped versioned entity mappings are represented explicitly");
+assert.match(migration, /create or replace function rotate_integration_credential/, "credential rotation is one database transaction");
+assert.match(migration, /revoke all on function rotate_integration_credential[\s\S]*from public, anon, authenticated/, "browser roles cannot rotate credentials");
+assert.match(migration, /grant execute on function rotate_integration_credential[\s\S]*to service_role/, "only the server may rotate credentials");
+assert.match(migration, /create or replace function save_integration_entity_mapping/, "mapping version replacement is atomic");
+assert.match(migration, /revoke all on function save_integration_entity_mapping[\s\S]*from public, anon, authenticated/, "browser roles cannot rewrite mappings");
 
 console.log("managed GU / GS connections: ok");

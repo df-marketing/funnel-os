@@ -50,6 +50,10 @@ export function parseConnectionInput(input: unknown):
   if (!sourceSystem) return { ok: false, error: "sourceSystem must be gu or gs" };
   if (!COMPANY.test(sourceCompanyId)) return { ok: false, error: "sourceCompanyId is required and contains unsupported characters" };
   if (reportingTimezone && !TIMEZONE.test(reportingTimezone)) return { ok: false, error: "reportingTimezone must be an IANA timezone" };
+  if (reportingTimezone) {
+    try { new Intl.DateTimeFormat("en", { timeZone: reportingTimezone }).format(new Date()); }
+    catch { return { ok: false, error: "reportingTimezone is not a recognized IANA timezone" }; }
+  }
   if (currency && !CURRENCY.test(currency)) return { ok: false, error: "currency must be a three-letter ISO currency" };
 
   let endpointUrl: string | null = null;

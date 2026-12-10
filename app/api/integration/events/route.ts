@@ -121,6 +121,28 @@ export async function POST(request: Request) {
   }
 
   const decision = (data ?? {}) as IngestDecision;
+  // Health is derived from the canonical facts/receipts after the atomic RPC;
+  // it never changes whether a business event is counted.
+  const [pending, conflicts] = await Promise.all([
+    db.from("integration_business_events").select("business_event_id", { count: "exact", head: true })
+      .eq("gt_client_id", envelope.clientId).like("projection_status", "pending_%"),
+    db.from("integration_transport_receipts").select("receipt_id", { count: "exact", head: true })
+      .eq("gt_client_id", envelope.clientId).eq("result", "conflict"),
+  ]);
+  if (decision.result === "accepted" || decision.result === "duplicate") await db.from("integration_sync_streams").update({
+    checkpoint: {
+      receiptId: decision.receiptId ?? null, receivedAt: decision.receivedAt ?? null,
+      originSystem: event.originSystem, originEventId: event.originEventId,
+    },
+    last_success_at: decision.receivedAt ?? new Date().toISOString(), last_error: null,
+    pending_count: pending.count ?? 0, discrepancy_count: conflicts.count ?? 0,
+    updated_at: new Date().toISOString(),
+  }).eq("source_system", envelope.sourceSystem).eq("source_company_id", envelope.sourceCompanyId)
+    .eq("stream_key", "measured_events");
+  if (decision.result === "accepted" && event.kind === "purchase") await db.rpc("reconcile_integration_events", {
+    p_gt_client_id: envelope.clientId, p_transport_source: envelope.sourceSystem,
+    p_source_company_id: envelope.sourceCompanyId, p_limit: 100,
+  });
   const status = statusFor(decision.result);
   const ok = decision.result === "accepted" || decision.result === "duplicate";
   return NextResponse.json({

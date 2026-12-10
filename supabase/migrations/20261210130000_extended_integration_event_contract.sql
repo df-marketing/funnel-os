@@ -82,6 +82,11 @@ declare
   v_refund_total numeric(14,2);
   v_refund_date date;
   v_transaction_owner integration_business_events%rowtype;
+  v_stage_mapping integration_entity_mappings%rowtype;
+  v_projection_event_type text;
+  v_contact_id uuid;
+  v_projected_id uuid;
+  v_is_lead boolean := false;
 begin
   if p_contract_version <> '1.1' then
     return jsonb_build_object('result', 'unsupported_contract');
@@ -208,7 +213,18 @@ begin
   end if;
 
   if p_event_kind in ('crm_progression', 'qualification') then
-    v_projection_status := case when v_round_id is null then 'pending_round' else 'pending_mapping' end;
+    if v_round_id is null then
+      v_projection_status := 'pending_round';
+    else
+      select * into v_stage_mapping from integration_entity_mappings
+      where gt_client_id = p_gt_client_id and source_system = p_transport_source
+        and source_company_id = p_source_company_id and entity_type = 'stage'
+        and external_id = p_stage_ref and active
+      order by mapping_version desc limit 1;
+      v_projection_event_type := case when found and v_stage_mapping.gt_reference in ('lead', 'attendance')
+        then v_stage_mapping.gt_reference else null end;
+      v_projection_status := case when v_projection_event_type is null then 'pending_mapping' else 'counted' end;
+    end if;
   elsif p_event_kind = 'refund' then
     select * into v_purchase from integration_business_events
     where gt_client_id = p_gt_client_id and event_kind = 'purchase'
@@ -225,6 +241,18 @@ begin
     v_projection_status := 'not_counted_evidence';
   end if;
 
+  if v_corrected.projected_event_id is not null and v_projection_status <> 'counted' then
+    insert into integration_transport_receipts(
+      transport_source, source_company_id, delivery_id, gt_client_id,
+      business_event_id, payload_hash, result, detail
+    ) values (
+      p_transport_source, p_source_company_id, p_delivery_id, p_gt_client_id,
+      v_corrected.business_event_id, p_payload_hash, 'rejected',
+      'counted correction needs a valid round and active stage/transaction mapping'
+    ) returning * into v_receipt;
+    return jsonb_build_object('result', 'correction_projection_required', 'receiptId', v_receipt.receipt_id, 'receivedAt', v_receipt.received_at);
+  end if;
+
   insert into integration_business_events(
     gt_client_id, origin_system, origin_event_id, contract_version,
     event_kind, event_name, subject_key, occurred_at, product_ref, stage_ref,
@@ -239,6 +267,42 @@ begin
     p_transaction_ref, p_reverses_transaction_ref, p_origin_system,
     case when v_projection_status = 'counted' then v_purchase.projected_event_id else null end
   ) returning * into v_business;
+
+  if p_event_kind in ('crm_progression', 'qualification') and v_projection_status = 'counted' then
+    select contact_id into v_contact_id from contacts
+    where client_id = p_gt_client_id
+      and ((p_email is not null and email = p_email) or (p_phone is not null and phone = p_phone))
+    order by case when p_email is not null and email = p_email then 0 else 1 end limit 1;
+    if v_contact_id is null then
+      insert into contacts(client_id, email, phone) values (p_gt_client_id, p_email, p_phone)
+      returning contact_id into v_contact_id;
+    end if;
+    select exists(select 1 from events where contact_id = v_contact_id and event_type = 'lead' and event_date <= p_occurred_at)
+      into v_is_lead;
+    if v_corrected.projected_event_id is not null then
+      v_projected_id := v_corrected.projected_event_id;
+      update events set
+        contact_id = v_contact_id, round_id = v_round_id, event_type = v_projection_event_type,
+        event_date = p_occurred_at,
+        lead_round_id = case when v_projection_event_type = 'lead' then v_round_id else lead_round_id end,
+        attribution_method = 'integration', source = upper(p_origin_system),
+        is_lead = case when v_projection_event_type = 'lead' then true else v_is_lead end
+      where event_id = v_projected_id;
+    else
+      insert into events(
+        contact_id, round_id, event_type, event_date, lead_round_id,
+        attribution_method, source, is_lead
+      ) values (
+        v_contact_id, v_round_id, v_projection_event_type, p_occurred_at,
+        case when v_projection_event_type = 'lead' then v_round_id else null end,
+        'integration', upper(p_origin_system),
+        case when v_projection_event_type = 'lead' then true else v_is_lead end
+      ) returning event_id into v_projected_id;
+    end if;
+    update integration_business_events set projected_event_id = v_projected_id
+    where business_event_id = v_business.business_event_id;
+    v_business.projected_event_id := v_projected_id;
+  end if;
 
   if v_corrected.business_event_id is not null then
     update integration_business_events set
@@ -294,3 +358,129 @@ comment on function ingest_integration_event_v2(
   timestamptz, text, text, text, text, text, text, numeric, text, text,
   jsonb, text, text
 ) is 'Contract 1.1 canonical ingestion. New meanings stay uncounted until an explicit GT mapping or transaction lineage permits projection.';
+
+create or replace function reconcile_integration_events(
+  p_gt_client_id text,
+  p_transport_source text,
+  p_source_company_id text,
+  p_limit integer default 500
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r integration_business_events%rowtype;
+  v_binding integration_source_bindings%rowtype;
+  v_mapping integration_entity_mappings%rowtype;
+  v_purchase integration_business_events%rowtype;
+  v_round_id text;
+  v_round_count integer;
+  v_event_type text;
+  v_contact_id uuid;
+  v_projected_id uuid;
+  v_email text;
+  v_phone text;
+  v_is_lead boolean;
+  v_refund_total numeric(14,2);
+  v_refund_date date;
+  v_projected integer := 0;
+begin
+  select * into v_binding from integration_source_bindings
+  where source_system = p_transport_source and source_company_id = p_source_company_id
+    and gt_client_id = p_gt_client_id and enabled;
+  if not found then return jsonb_build_object('result', 'binding_disabled', 'projected', 0); end if;
+
+  for r in
+    select e.* from integration_business_events e
+    where e.gt_client_id = p_gt_client_id
+      and e.projection_status in ('pending_round', 'pending_mapping', 'pending_transaction')
+      and exists (
+        select 1 from integration_transport_receipts t
+        where t.business_event_id = e.business_event_id
+          and t.transport_source = p_transport_source and t.source_company_id = p_source_company_id
+      )
+    order by e.occurred_at, e.received_at
+    limit greatest(1, least(coalesce(p_limit, 500), 2000))
+    for update skip locked
+  loop
+    v_round_id := null; v_round_count := 0; v_event_type := null;
+    v_contact_id := null; v_projected_id := null; v_purchase := null;
+    if r.requested_round_id is not null then
+      select round_id into v_round_id from rounds
+      where round_id = r.requested_round_id and client_id = p_gt_client_id;
+    else
+      select min(round_id), count(*) into v_round_id, v_round_count from rounds
+      where client_id = p_gt_client_id
+        and (r.occurred_at at time zone coalesce(v_binding.reporting_timezone, 'UTC'))::date between start_date and end_date;
+      if v_round_count <> 1 then v_round_id := null; end if;
+    end if;
+
+    if r.event_kind in ('crm_progression', 'qualification') and v_round_id is not null then
+      select * into v_mapping from integration_entity_mappings
+      where gt_client_id = p_gt_client_id and source_system = p_transport_source
+        and source_company_id = p_source_company_id and entity_type = 'stage'
+        and external_id = r.stage_ref and active
+      order by mapping_version desc limit 1;
+      v_event_type := case when found and v_mapping.gt_reference in ('lead', 'attendance') then v_mapping.gt_reference else null end;
+      if v_event_type is not null then
+        v_email := nullif(r.payload #>> '{event,subject,email}', '');
+        v_phone := nullif(r.payload #>> '{event,subject,phone}', '');
+        select contact_id into v_contact_id from contacts
+        where client_id = p_gt_client_id
+          and ((v_email is not null and email = v_email) or (v_phone is not null and phone = v_phone))
+        order by case when v_email is not null and email = v_email then 0 else 1 end limit 1;
+        if v_contact_id is null then
+          insert into contacts(client_id, email, phone) values (p_gt_client_id, v_email, v_phone)
+          returning contact_id into v_contact_id;
+        end if;
+        select exists(select 1 from events where contact_id = v_contact_id and event_type = 'lead' and event_date <= r.occurred_at)
+          into v_is_lead;
+        insert into events(
+          contact_id, round_id, event_type, event_date, lead_round_id,
+          attribution_method, source, is_lead
+        ) values (
+          v_contact_id, v_round_id, v_event_type, r.occurred_at,
+          case when v_event_type = 'lead' then v_round_id else null end,
+          'integration', upper(r.origin_system), case when v_event_type = 'lead' then true else v_is_lead end
+        ) returning event_id into v_projected_id;
+        update integration_business_events set
+          resolved_round_id = v_round_id, projection_status = 'counted', projected_event_id = v_projected_id
+        where business_event_id = r.business_event_id;
+        v_projected := v_projected + 1;
+      end if;
+    elsif r.event_kind = 'refund' then
+      select * into v_purchase from integration_business_events
+      where gt_client_id = p_gt_client_id and event_kind = 'purchase'
+        and transaction_ref = r.reverses_transaction_ref
+        and superseded_by_business_event_id is null and projected_event_id is not null
+        and currency = r.currency
+      order by received_at desc limit 1;
+      if found then
+        update integration_business_events set
+          resolved_round_id = coalesce(v_round_id, v_purchase.resolved_round_id),
+          projection_status = 'counted', projected_event_id = v_purchase.projected_event_id
+        where business_event_id = r.business_event_id;
+        select coalesce(sum(amount), 0), max(occurred_at::date)
+          into v_refund_total, v_refund_date from integration_business_events
+        where gt_client_id = p_gt_client_id and event_kind = 'refund'
+          and reverses_transaction_ref = r.reverses_transaction_ref
+          and (projection_status = 'counted' or business_event_id = r.business_event_id)
+          and superseded_by_business_event_id is null;
+        update events set refund_amount = v_refund_total, refund_date = v_refund_date
+        where event_id = v_purchase.projected_event_id;
+        v_projected := v_projected + 1;
+      end if;
+    end if;
+  end loop;
+  return jsonb_build_object(
+    'result', 'reconciled', 'projected', v_projected,
+    'pending', (select count(*) from integration_business_events where gt_client_id = p_gt_client_id and projection_status like 'pending_%')
+  );
+end;
+$$;
+
+revoke all on function reconcile_integration_events(text, text, text, integer)
+  from public, anon, authenticated;
+grant execute on function reconcile_integration_events(text, text, text, integer)
+  to service_role;

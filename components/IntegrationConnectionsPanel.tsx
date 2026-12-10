@@ -139,10 +139,12 @@ export function IntegrationConnectionsPanel({ clientId }: { clientId: string }) 
           <button className="btn ghost" disabled={Boolean(busy) || !form.source_company_id} onClick={() => request(source, "validate")}>Validate connection</button>
           <button className="btn ghost" disabled={Boolean(busy) || !form.source_company_id} onClick={() => request(source, "issue_event_key")}>{form.credentials.some((item) => item.capability === "event_write") ? "Rotate event key" : "Issue event key"}</button>
           <button className="btn" disabled={Boolean(busy) || form.validation_status !== "valid"} onClick={() => request(source, "set_enabled", { enabled: !form.enabled })}>{form.enabled ? "Disable" : "Enable"}</button>
+          {form.capabilities.includes("reporting_read") ? <button className="btn ghost" disabled={Boolean(busy) || !form.enabled} onClick={() => request(source, "sync_reporting")}>Sync reporting now</button> : null}
+          {form.capabilities.includes("event_write") ? <button className="btn ghost" disabled={Boolean(busy) || !form.enabled} onClick={() => request(source, "reconcile_events")}>Reconcile pending events</button> : null}
         </div>
         {form.capabilities.includes("reporting_read") ? <div className="integration-secret-input"><label>Reporting-read key supplied by {SOURCE_LABEL[source]}<input type="password" autoComplete="new-password" value={reportingSecret[source]} onChange={(e) => setReportingSecret((old) => ({ ...old, [source]: e.target.value }))} /></label><button className="btn ghost" disabled={Boolean(busy) || !reportingSecret[source]} onClick={() => request(source, "save_reporting_key", { secret: reportingSecret[source] })}>Save encrypted key</button></div> : null}
         <div className="integration-mappings">
-          <div><b>Tenant mappings</b><p className="dim">Version source IDs into stable GT references. Mapping changes never rewrite earlier evidence.</p></div>
+          <div><b>Tenant mappings</b><p className="dim">Version source IDs into stable GT references. For CRM stage projection, map the source stage to <code>lead</code> or <code>attendance</code>; other references remain evidence-only. Mapping changes never rewrite earlier evidence.</p></div>
           <div className="integration-mapping-form">
             <select value={mappingDraft[source].entityType} onChange={(e) => setMappingDraft((old) => ({ ...old, [source]: { ...old[source], entityType: e.target.value } }))}>
               {["client", "customer", "product", "stage", "segment", "cohort", "campaign", "ad_set", "ad", "asset", "landing_page", "experiment", "event", "transaction"].map((type) => <option value={type} key={type}>{type.replaceAll("_", " ")}</option>)}

@@ -152,14 +152,57 @@ Authorized GT staff have a client-scoped **Integrations** view. It provides:
 - versioned mappings for customer, product, stage, segment/cohort, campaign/media, landing page, experiment, event and transaction references;
 - recent canonical facts, receipts, counted/pending states, stream health and discrepancy counts without exposing secrets.
 
+Validated reporting-read bindings also create a disabled `reporting_intelligence` stream. Once explicitly enabled:
+
+- `/api/integration/sync` claims due streams with a five-minute database lease every 15 minutes;
+- the worker resumes from the stored cursor and accepts at most 500 records per page and 10 pages per run;
+- source system and workspace/client identity must match the binding on every page;
+- identical versions are ignored, a changed payload under the same source version becomes a discrepancy, and no prior version is deleted;
+- canonical records are stored separately in `integration_reporting_records` and do not silently restate existing GT imports or metrics;
+- the staff-only **Integrated intelligence** view shows commercial, retention, segment, nurture, acquisition and experiment evidence with its unit, basis, version, timezone and freshness;
+- `GET /api/integration/intelligence` provides the same latest-version evidence to an authorized GU read client without exposing raw attributes or credentials.
+
 Required production configuration before this can be enabled:
 
 - `GT_PUBLIC_BASE_URL`
 - `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY`
 - `INTEGRATION_ALLOWED_ORIGINS`
 - the existing global ingestion gate `INTEGRATION_EVENT_INGEST_ENABLED=true`
+- `CRON_SECRET` for the scheduled reporting worker
 
 Applying the migrations does not enable a binding or sync stream. Activation still requires a successful operator validation.
+
+### Reporting feed page
+
+The protected GS/GU read endpoint returns one cursor page:
+
+```json
+{
+  "version": "1.0",
+  "sourceSystem": "gs",
+  "sourceCompanyId": "WORKSPACE_UUID",
+  "generatedAt": "2026-12-10T09:00:00+08:00",
+  "cursor": null,
+  "nextCursor": "opaque-next-cursor",
+  "hasMore": false,
+  "records": [{
+    "type": "commercial_measurement",
+    "externalId": "commercial:2026-11:ltv90",
+    "version": "3",
+    "observedAt": "2026-11-30T23:59:59+08:00",
+    "metricRef": "customer_ltv_90d",
+    "value": 1234.5,
+    "unit": "currency_per_customer",
+    "currency": "SGD",
+    "numerator": 123450,
+    "denominator": 100,
+    "basis": "90-day realized net revenue / eligible acquired customers",
+    "attributes": { "historicalBackfill": true }
+  }]
+}
+```
+
+Supported record types are `customer_profile`, `segment_membership`, `commercial_measurement`, `nurture_outcome`, `retention_measurement`, `experiment_outcome` and `acquisition_context`. Measured zero remains `0`; missing values remain `null`; inconclusive results remain explicitly labelled.
 
 ## Occurrence, receipt and reporting semantics
 

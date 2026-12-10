@@ -599,6 +599,7 @@ export function SideNav({
 
       <div className="nav-group">Report</div>
       {item("report", "1 · Monthly results")}
+      {staff ? item("intelligence", "Integrated intelligence") : null}
       {staff ? <>{item("investigate", "2 · Investigation")}{item("builder", "3 · Report builder")}</> : null}
 
       <div className="nav-group">

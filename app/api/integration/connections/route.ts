@@ -5,6 +5,7 @@ import {
   approvedEndpoint, decryptIntegrationSecret, encryptIntegrationSecret,
   integrationSecretHash, issueIntegrationSecret, maskedCredential, parseConnectionInput,
 } from "@/lib/integration/managed-connections";
+import { runReportingSync } from "@/lib/integration/reporting-sync";
 
 export const runtime = "nodejs";
 
@@ -124,6 +125,15 @@ export async function POST(request: Request) {
   const conflict = (claimed ?? []).find((row) =>
     row.source_company_id !== value.sourceCompanyId || row.gt_client_id !== value.clientId);
   if (conflict) return NextResponse.json({ ok: false, code: "source_binding_conflict" }, { status: 409 });
+  const { data: sibling } = await db.from("integration_source_bindings")
+    .select("source_system, reporting_timezone, currency").eq("gt_client_id", value.clientId)
+    .neq("source_system", value.sourceSystem).maybeSingle();
+  if (sibling?.reporting_timezone && value.reportingTimezone && sibling.reporting_timezone !== value.reportingTimezone) {
+    return NextResponse.json({ ok: false, code: "reporting_basis_conflict", error: `This client already reports in ${sibling.reporting_timezone}. GU and GS must use one reporting timezone.` }, { status: 409 });
+  }
+  if (sibling?.currency && value.currency && sibling.currency !== value.currency) {
+    return NextResponse.json({ ok: false, code: "reporting_basis_conflict", error: `This client already reports in ${sibling.currency}. Currency conversion needs an explicit measurement, not a silent binding change.` }, { status: 409 });
+  }
 
   if (action === "save") {
     const { error } = await db.from("integration_source_bindings").upsert({
@@ -142,6 +152,25 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     }, { onConflict: "source_system,source_company_id" });
     if (error) return NextResponse.json({ ok: false, code: "save_failed", error: error.message }, { status: 500 });
+    const desiredStreams = [
+      value.capabilities.includes("event_write") ? { stream_key: "measured_events", direction: "inbound" } : null,
+      value.capabilities.includes("reporting_read") ? { stream_key: "reporting_intelligence", direction: "read" } : null,
+    ].filter((stream): stream is { stream_key: string; direction: string } => Boolean(stream));
+    for (const stream of desiredStreams) {
+      const { error: streamError } = await db.from("integration_sync_streams").upsert({
+      source_system: value.sourceSystem, source_company_id: value.sourceCompanyId,
+      gt_client_id: value.clientId, stream_key: stream.stream_key, direction: stream.direction,
+      endpoint_url: stream.stream_key === "reporting_intelligence" ? value.endpointUrl : null,
+      enabled: false, updated_at: new Date().toISOString(),
+      }, { onConflict: "source_system,source_company_id,stream_key" });
+      if (streamError) return NextResponse.json({ ok: false, code: "stream_save_failed", error: streamError.message }, { status: 500 });
+    }
+    const desiredKeys = desiredStreams.map((stream) => stream.stream_key);
+    let retiredStreams = db.from("integration_sync_streams").update({ enabled: false, updated_at: new Date().toISOString() })
+      .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
+    if (desiredKeys.length) retiredStreams = retiredStreams.not("stream_key", "in", `(${desiredKeys.join(",")})`);
+    const { error: retireError } = await retiredStreams;
+    if (retireError) return NextResponse.json({ ok: false, code: "stream_save_failed", error: retireError.message }, { status: 500 });
     await audit(db, { ...value, action: "connection_saved", detail: { environment: value.environment, capabilities: value.capabilities } });
     return NextResponse.json({ ok: true, code: "saved", enabled: false, validationStatus: "not_validated" });
   }
@@ -154,17 +183,10 @@ export async function POST(request: Request) {
     const { data: current } = await db.from("integration_credentials").select("credential_id")
       .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId)
       .eq("capability", "event_write").eq("status", "active").maybeSingle();
-    if (current) await db.from("integration_credentials").update({
-      status: "revoked", revoked_at: new Date().toISOString(),
-    }).eq("credential_id", current.credential_id);
-    const { error } = await db.from("integration_credentials").insert({
-      source_system: value.sourceSystem,
-      source_company_id: value.sourceCompanyId,
-      gt_client_id: value.clientId,
-      capability: "event_write",
-      key_prefix: issued.prefix,
-      secret_hash: issued.hash,
-      rotated_from: current?.credential_id ?? null,
+    const { error } = await db.rpc("rotate_integration_credential", {
+      p_source_system: value.sourceSystem, p_source_company_id: value.sourceCompanyId,
+      p_gt_client_id: value.clientId, p_capability: "event_write",
+      p_key_prefix: issued.prefix, p_secret_hash: issued.hash, p_encrypted_secret: null,
     });
     if (error) return NextResponse.json({ ok: false, code: "credential_issue_failed", error: error.message }, { status: 500 });
     await db.from("integration_source_bindings").update({
@@ -187,18 +209,19 @@ export async function POST(request: Request) {
       ok: false, code: "encryption_unconfigured",
       error: "INTEGRATION_CREDENTIAL_ENCRYPTION_KEY must be a 32-byte base64 or 64-character hex key",
     }, { status: 503 });
-    await db.from("integration_credentials").update({ status: "revoked", revoked_at: new Date().toISOString() })
-      .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId)
-      .eq("capability", "reporting_read").eq("status", "active");
-    const { error } = await db.from("integration_credentials").insert({
-      source_system: value.sourceSystem,
-      source_company_id: value.sourceCompanyId,
-      gt_client_id: value.clientId,
-      capability: "reporting_read",
-      key_prefix: `external_${integrationSecretHash(secret).slice(0, 8)}`,
-      encrypted_secret: encrypted,
+    const { error } = await db.rpc("rotate_integration_credential", {
+      p_source_system: value.sourceSystem, p_source_company_id: value.sourceCompanyId,
+      p_gt_client_id: value.clientId, p_capability: "reporting_read",
+      p_key_prefix: `external_${integrationSecretHash(secret).slice(0, 8)}`,
+      p_secret_hash: null, p_encrypted_secret: encrypted,
     });
     if (error) return NextResponse.json({ ok: false, code: "credential_save_failed", error: error.message }, { status: 500 });
+    await db.from("integration_source_bindings").update({
+      validation_status: "not_validated", validation_error: null, enabled: false,
+      updated_at: new Date().toISOString(),
+    }).eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
+    await db.from("integration_sync_streams").update({ enabled: false, updated_at: new Date().toISOString() })
+      .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
     await audit(db, { ...value, action: "reporting_key_saved" });
     return NextResponse.json({ ok: true, code: "reporting_key_saved" });
   }
@@ -262,12 +285,47 @@ export async function POST(request: Request) {
     if (enabled && binding?.validation_status !== "valid") {
       return NextResponse.json({ ok: false, code: "validation_required" }, { status: 409 });
     }
-    const { error } = await db.from("integration_source_bindings").update({
-      enabled, updated_at: new Date().toISOString(),
-    }).eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
-    if (error) return NextResponse.json({ ok: false, code: "activation_failed", error: error.message }, { status: 500 });
+    if (enabled) {
+      const { error: streamError } = await db.from("integration_sync_streams").update({ enabled: true, updated_at: new Date().toISOString() })
+        .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
+      if (streamError) return NextResponse.json({ ok: false, code: "activation_failed", error: streamError.message }, { status: 500 });
+    }
+    const { error } = await db.from("integration_source_bindings").update({ enabled, updated_at: new Date().toISOString() })
+      .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
+    if (error) {
+      if (enabled) await db.from("integration_sync_streams").update({ enabled: false, updated_at: new Date().toISOString() })
+        .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
+      return NextResponse.json({ ok: false, code: "activation_failed", error: error.message }, { status: 500 });
+    }
+    if (!enabled) await db.from("integration_sync_streams").update({ enabled: false, updated_at: new Date().toISOString() })
+      .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
+    const reconciliation = enabled ? await db.rpc("reconcile_integration_events", {
+      p_gt_client_id: value.clientId, p_transport_source: value.sourceSystem,
+      p_source_company_id: value.sourceCompanyId, p_limit: 500,
+    }) : null;
     await audit(db, { ...value, action: enabled ? "connection_enabled" : "connection_disabled" });
-    return NextResponse.json({ ok: true, code: enabled ? "enabled" : "disabled" });
+    return NextResponse.json({ ok: true, code: enabled ? "enabled" : "disabled", reconciliation: reconciliation?.data ?? null });
+  }
+
+  if (action === "sync_reporting") {
+    const result = await runReportingSync({
+      db, sourceSystem: value.sourceSystem, sourceCompanyId: value.sourceCompanyId, clientId: value.clientId,
+    });
+    await audit(db, { ...value, action: result.ok ? "reporting_sync_completed" : "reporting_sync_failed", detail: {
+      code: result.code, pages: result.pages, inserted: result.inserted,
+      unchanged: result.unchanged, discrepancies: result.discrepancies,
+    } });
+    return NextResponse.json(result, { status: result.ok ? 200 : result.code === "stream_disabled" ? 409 : 502 });
+  }
+
+  if (action === "reconcile_events") {
+    const { data, error } = await db.rpc("reconcile_integration_events", {
+      p_gt_client_id: value.clientId, p_transport_source: value.sourceSystem,
+      p_source_company_id: value.sourceCompanyId, p_limit: 500,
+    });
+    if (error) return NextResponse.json({ ok: false, code: "reconciliation_failed", error: error.message }, { status: 500 });
+    await audit(db, { ...value, action: "events_reconciled", detail: typeof data === "object" && data ? data as Record<string, unknown> : {} });
+    return NextResponse.json({ ok: true, code: "reconciled", reconciliation: data });
   }
 
   if (action === "save_mapping") {
@@ -277,27 +335,20 @@ export async function POST(request: Request) {
     if (!MAPPING_ENTITY_TYPES.has(entityType) || !externalId || !gtReference) {
       return NextResponse.json({ ok: false, code: "invalid_mapping", error: "Choose an entity type and supply both source and GT references." }, { status: 400 });
     }
-    const { data: current } = await db.from("integration_entity_mappings")
-      .select("mapping_id, mapping_version").eq("gt_client_id", value.clientId)
-      .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId)
-      .eq("entity_type", entityType).eq("external_id", externalId)
-      .eq("active", true).order("mapping_version", { ascending: false }).limit(1).maybeSingle();
-    if (current) await db.from("integration_entity_mappings").update({
-      active: false, effective_to: new Date().toISOString(),
-    }).eq("mapping_id", current.mapping_id);
-    const { error } = await db.from("integration_entity_mappings").insert({
-      gt_client_id: value.clientId,
-      source_system: value.sourceSystem,
-      source_company_id: value.sourceCompanyId,
-      entity_type: entityType,
-      external_id: externalId,
-      gt_reference: gtReference,
-      mapping_version: (current?.mapping_version ?? 0) + 1,
-      metadata: typeof body.metadata === "object" && body.metadata && !Array.isArray(body.metadata) ? body.metadata : {},
+    const metadata = typeof body.metadata === "object" && body.metadata && !Array.isArray(body.metadata) ? body.metadata : {};
+    const { data: mapping, error } = await db.rpc("save_integration_entity_mapping", {
+      p_gt_client_id: value.clientId, p_source_system: value.sourceSystem,
+      p_source_company_id: value.sourceCompanyId, p_entity_type: entityType,
+      p_external_id: externalId, p_gt_reference: gtReference, p_metadata: metadata,
     });
     if (error) return NextResponse.json({ ok: false, code: "mapping_save_failed", error: error.message }, { status: 500 });
-    await audit(db, { ...value, action: "mapping_saved", detail: { entityType, externalId, gtReference, version: (current?.mapping_version ?? 0) + 1 } });
-    return NextResponse.json({ ok: true, code: "mapping_saved", mappingVersion: (current?.mapping_version ?? 0) + 1 });
+    const reconciliation = await db.rpc("reconcile_integration_events", {
+      p_gt_client_id: value.clientId, p_transport_source: value.sourceSystem,
+      p_source_company_id: value.sourceCompanyId, p_limit: 500,
+    });
+    const mappingVersion = Number((mapping as { mappingVersion?: unknown } | null)?.mappingVersion ?? 0);
+    await audit(db, { ...value, action: "mapping_saved", detail: { entityType, externalId, gtReference, version: mappingVersion } });
+    return NextResponse.json({ ok: true, code: "mapping_saved", mappingVersion, reconciliation: reconciliation.data ?? null });
   }
 
   if (action === "retire_mapping") {

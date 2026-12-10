@@ -129,3 +129,104 @@ comment on table integration_credentials is
   'Purpose-scoped integration credentials. Inbound keys are hashed; outbound secrets are encrypted server-side.';
 comment on table integration_sync_streams is
   'Durable per-client, per-stream checkpoint and health state. Disabled until a validated operator activation.';
+
+create or replace function rotate_integration_credential(
+  p_source_system text,
+  p_source_company_id text,
+  p_gt_client_id text,
+  p_capability text,
+  p_key_prefix text,
+  p_secret_hash text,
+  p_encrypted_secret text
+) returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_old uuid;
+  v_new uuid;
+begin
+  if not exists (
+    select 1 from integration_source_bindings
+    where source_system = p_source_system and source_company_id = p_source_company_id
+      and gt_client_id = p_gt_client_id
+  ) then raise exception 'source binding does not match the GT client'; end if;
+  if (p_secret_hash is null) = (p_encrypted_secret is null) then
+    raise exception 'exactly one credential representation is required';
+  end if;
+  select credential_id into v_old from integration_credentials
+  where source_system = p_source_system and source_company_id = p_source_company_id
+    and gt_client_id = p_gt_client_id and capability = p_capability and status = 'active'
+  for update;
+  if v_old is not null then
+    update integration_credentials set status = 'revoked', revoked_at = now()
+    where credential_id = v_old;
+  end if;
+  insert into integration_credentials(
+    source_system, source_company_id, gt_client_id, capability, key_prefix,
+    secret_hash, encrypted_secret, rotated_from
+  ) values (
+    p_source_system, p_source_company_id, p_gt_client_id, p_capability, p_key_prefix,
+    p_secret_hash, p_encrypted_secret, v_old
+  ) returning credential_id into v_new;
+  return v_new;
+end;
+$$;
+
+revoke all on function rotate_integration_credential(text, text, text, text, text, text, text)
+  from public, anon, authenticated;
+grant execute on function rotate_integration_credential(text, text, text, text, text, text, text)
+  to service_role;
+
+create or replace function save_integration_entity_mapping(
+  p_gt_client_id text,
+  p_source_system text,
+  p_source_company_id text,
+  p_entity_type text,
+  p_external_id text,
+  p_gt_reference text,
+  p_metadata jsonb default '{}'::jsonb
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_version integer;
+  v_mapping_id uuid;
+begin
+  if not exists (
+    select 1 from integration_source_bindings
+    where source_system = p_source_system and source_company_id = p_source_company_id
+      and gt_client_id = p_gt_client_id
+  ) then raise exception 'source binding does not match the GT client'; end if;
+  perform mapping_id from integration_entity_mappings
+  where gt_client_id = p_gt_client_id and source_system = p_source_system
+    and source_company_id = p_source_company_id and entity_type = p_entity_type
+    and external_id = p_external_id and active
+  for update;
+  select coalesce(max(mapping_version), 0) + 1 into v_version
+  from integration_entity_mappings
+  where gt_client_id = p_gt_client_id and source_system = p_source_system
+    and source_company_id = p_source_company_id and entity_type = p_entity_type
+    and external_id = p_external_id;
+  update integration_entity_mappings set active = false, effective_to = now()
+  where gt_client_id = p_gt_client_id and source_system = p_source_system
+    and source_company_id = p_source_company_id and entity_type = p_entity_type
+    and external_id = p_external_id and active;
+  insert into integration_entity_mappings(
+    gt_client_id, source_system, source_company_id, entity_type, external_id,
+    gt_reference, mapping_version, metadata
+  ) values (
+    p_gt_client_id, p_source_system, p_source_company_id, p_entity_type, p_external_id,
+    p_gt_reference, v_version, coalesce(p_metadata, '{}'::jsonb)
+  ) returning mapping_id into v_mapping_id;
+  return jsonb_build_object('mappingId', v_mapping_id, 'mappingVersion', v_version);
+end;
+$$;
+
+revoke all on function save_integration_entity_mapping(text, text, text, text, text, text, jsonb)
+  from public, anon, authenticated;
+grant execute on function save_integration_entity_mapping(text, text, text, text, text, text, jsonb)
+  to service_role;
