@@ -18,6 +18,45 @@ export type InvestigationDimension = {
   error: string | null;
 };
 
+type InvestigationExtraCut = Cut & { dimension: InvestigationDimension["key"] };
+
+/**
+ * Custom journey metrics are stored outside the fixed metric spine. The main
+ * reporting cuts already merge them, but investigation cuts need the same
+ * values at their actual contributor grain (round, audience, creative, page,
+ * variant and source). Keep that merge explicit so a missing migration falls
+ * back to the established core metrics instead of blanking the whole screen.
+ */
+export function mergeInvestigationExtraCuts(
+  dimensions: InvestigationDimension[],
+  extras: InvestigationExtraCut[],
+): InvestigationDimension[] {
+  const extrasByDimension = new Map<InvestigationDimension["key"], InvestigationExtraCut[]>();
+  for (const extra of extras) {
+    const rows = extrasByDimension.get(extra.dimension) ?? [];
+    rows.push(extra);
+    extrasByDimension.set(extra.dimension, rows);
+  }
+
+  return dimensions.map((dimension) => {
+    const dimensionExtras = extrasByDimension.get(dimension.key) ?? [];
+    const merged = new Map(dimension.cuts.map((cut) => [cut.cut_key, cut]));
+    for (const extra of dimensionExtras) {
+      const current = merged.get(extra.cut_key);
+      merged.set(extra.cut_key, current
+        ? { ...current, m: { ...current.m, ...extra.m } }
+        : { ...extra });
+    }
+    return {
+      ...dimension,
+      cuts: [...merged.values()],
+      // A failed core read must not hide a successfully measured custom-stage
+      // breakdown. Keep the error only when neither source produced rows.
+      error: dimensionExtras.length ? null : dimension.error,
+    };
+  });
+}
+
 const readDimension = (
   db: ReturnType<typeof createReadClient>,
   clientId: string,
@@ -67,16 +106,26 @@ export const loadInvestigationDimensions = unstable_cache(
 export const loadInvestigationTrendDimensions = unstable_cache(
   async (clientId: string, filter: FilterKey): Promise<InvestigationDimension[]> => {
     const db = createReadClient();
-    const reads = await Promise.all(INVESTIGATION_DIMENSIONS.map((dimension) =>
-      readDimension(db, clientId, filter, dimension, true),
-    ));
-    return INVESTIGATION_DIMENSIONS.map((dimension, index) => ({
+    const scope = reportingScope(clientId, filter);
+    const [reads, extrasRead] = await Promise.all([
+      Promise.all(INVESTIGATION_DIMENSIONS.map((dimension) =>
+        readDimension(db, clientId, filter, dimension, true),
+      )),
+      db.rpc("fo_investigation_stage_cuts", { ...scope, p_by_round: true }),
+    ]);
+    const dimensions = INVESTIGATION_DIMENSIONS.map((dimension, index) => ({
       key: dimension.key,
       label: dimension.label,
       cuts: reads[index].error ? [] : ((reads[index].data as Cut[] | null) ?? []),
       error: reads[index].error ? "This history could not be read." : null,
     }));
+    if (extrasRead.error) return dimensions;
+    return mergeInvestigationExtraCuts(dimensions,
+      ((extrasRead.data as InvestigationExtraCut[] | null) ?? []));
   },
-  ["funnel-investigation-trend-dimensions-v1"],
+  // v3 invalidates failures cached before the investigation RPC migrations
+  // were available. A successful migration must not leave the matrix showing
+  // the old "history could not be read" result for the full cache lifetime.
+  ["funnel-investigation-trend-dimensions-v3"],
   { tags: [FUNNEL_TAG], revalidate: 64800 },
 );
