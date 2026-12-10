@@ -18,6 +18,7 @@
     "test:integration-events": "npx --yes tsx@4 scripts/test-integration-events.mts",
     "test:managed-integrations": "npx --yes tsx@4 scripts/test-managed-integrations.mts",
     "test:reporting-feed": "npx --yes tsx@4 scripts/test-reporting-feed.mts",
+    "test:integration-read-auth": "npx --yes tsx@4 scripts/test-integration-read-auth.mts",
     "test:integration-events-db": "npx --yes tsx@4 scripts/test-integration-events-db.mts",
     "test:period": "npx --yes tsx@4 scripts/test-period.mts",
     "test:rules": "npx --yes tsx@4 scripts/test-rules.mts",

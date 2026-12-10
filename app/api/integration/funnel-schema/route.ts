@@ -6,6 +6,7 @@ import { createAdminClient, MISSING_KEY_MESSAGE } from "@/lib/supabase/admin";
 import { FUNNEL_TAG } from "@/lib/supabase/read";
 import { decideOwnership } from "@/lib/integration/ownership";
 import { refuse } from "@/lib/integration/codes";
+import { authorizeIntegrationRead, scopedReadStatus } from "@/lib/integration/read-auth";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,48 @@ type SlugMoved = {
   /** Which preserved fields this stage took without sending them. The dangerous set. */
   inherited: Array<"unitPrice" | "compareDimension" | "rateLabel">;
 };
+
+/** Read the stored GT journey through a tenant-scoped schema credential. */
+export async function GET(request: Request) {
+  const clientId = new URL(request.url).searchParams.get("clientId")?.trim() ?? "";
+  if (!clientId) return NextResponse.json({ ok: false, code: "client_required" }, { status: 400 });
+  const db = createAdminClient();
+  if (!db) return NextResponse.json({ ok: false, code: "database_unconfigured", error: MISSING_KEY_MESSAGE }, { status: 503 });
+  const access = await authorizeIntegrationRead({ request, db, clientId, capability: "schema_read" });
+  if (access.code !== "ok") return NextResponse.json({ ok: false, code: access.code }, { status: scopedReadStatus(access.code) });
+  const [client, owner, stages] = await Promise.all([
+    db.from("v_clients").select("client_id, client_name, client_note, currency").eq("client_id", clientId).maybeSingle(),
+    db.from("client_flags").select("source_client_id").eq("client_id", clientId).maybeSingle(),
+    db.from("client_journey_config").select(
+      "stage_order, stage_slug, stage_name, stage_metric, source_type, source_ref, compare_dimension, stage_rate_label, unit_price",
+    ).eq("client_id", clientId).order("stage_order"),
+  ]);
+  const error = client.error ?? owner.error ?? stages.error;
+  if (error) return NextResponse.json({ ok: false, code: "schema_read_failed", error: error.message }, { status: 500 });
+  if (!client.data) return NextResponse.json({ ok: false, code: "unknown_client" }, { status: 404 });
+  return NextResponse.json({
+    ok: true,
+    schemaVersion: 1,
+    client: {
+      id: client.data.client_id,
+      name: client.data.client_name,
+      note: client.data.client_note,
+      currency: client.data.currency,
+      sourceClientId: owner.data?.source_client_id ?? null,
+    },
+    stages: (stages.data ?? []).map((stage) => ({
+      order: stage.stage_order,
+      slug: stage.stage_slug,
+      name: stage.stage_name,
+      metric: stage.stage_metric,
+      sourceType: stage.source_type,
+      sourceRef: stage.source_ref,
+      compareDimension: stage.compare_dimension,
+      rateLabel: stage.stage_rate_label,
+      unitPrice: stage.unit_price,
+    })),
+  });
+}
 
 /** AcqOS owns funnel shape; Funnel OS atomically replaces one known client's stages. */
 export async function POST(request: Request) {

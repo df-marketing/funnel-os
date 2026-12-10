@@ -34,6 +34,10 @@ export type ReportingRecord = {
   unit: string | null;
   currency: string | null;
   basis: string | null;
+  withdrawn: boolean;
+  backfill: boolean;
+  correctsExternalId: string | null;
+  correctsVersion: string | null;
   attributes: Record<string, unknown>;
   payloadHash: string;
 };
@@ -113,6 +117,10 @@ export function validateReportingFeed(input: unknown): Result {
     };
     const value = numeric(row.value), numerator = numeric(row.numerator), denominator = numeric(row.denominator);
     const currency = row.currency === null || row.currency === undefined ? null : text(row.currency, 3)?.toUpperCase() ?? null;
+    const withdrawn = row.withdrawn === undefined ? false : row.withdrawn;
+    const backfill = row.backfill === undefined ? false : row.backfill;
+    const correctsExternalId = ref(row.correctsExternalId);
+    const correctsVersion = ref(row.correctsVersion);
     const field = `records[${index}]`;
     if (!type) errors.push({ field: `${field}.type`, message: `must be one of ${REPORTING_RECORD_TYPES.join(", ")}` });
     if (!externalId) errors.push({ field: `${field}.externalId`, message: "must be a stable source record ID" });
@@ -125,6 +133,11 @@ export function validateReportingFeed(input: unknown): Result {
     if ([value, numerator, denominator].some(Number.isNaN)) errors.push({ field, message: "value, numerator and denominator must be finite numbers" });
     if (denominator !== null && denominator < 0) errors.push({ field: `${field}.denominator`, message: "cannot be negative" });
     if (currency && !CURRENCY.test(currency)) errors.push({ field: `${field}.currency`, message: "must be an ISO currency" });
+    if (typeof withdrawn !== "boolean") errors.push({ field: `${field}.withdrawn`, message: "must be boolean when supplied" });
+    if (typeof backfill !== "boolean") errors.push({ field: `${field}.backfill`, message: "must be boolean when supplied" });
+    if (row.correctsExternalId != null && !correctsExternalId) errors.push({ field: `${field}.correctsExternalId`, message: "must be a stable source record ID" });
+    if (row.correctsVersion != null && !correctsVersion) errors.push({ field: `${field}.correctsVersion`, message: "must identify the corrected source version" });
+    if ((correctsExternalId && !correctsVersion) || (!correctsExternalId && correctsVersion)) errors.push({ field, message: "correctsExternalId and correctsVersion must be supplied together" });
     if (type === "segment_membership" && (!refs.subjectRef || !refs.segmentRef)) errors.push({ field, message: "segment membership requires subjectRef and segmentRef" });
     if (type === "experiment_outcome" && !refs.experimentRef) errors.push({ field, message: "experiment outcomes require experimentRef" });
     if ((type === "commercial_measurement" || type === "retention_measurement") && (!refs.metricRef || !text(row.unit) || !text(row.basis, 500))) {
@@ -134,7 +147,9 @@ export function validateReportingFeed(input: unknown): Result {
     const normalized = {
       type, externalId, version, observedAt, effectiveFrom, effectiveTo,
       ...refs, status: text(row.status), value, numerator, denominator,
-      unit: text(row.unit, 80), currency, basis: text(row.basis, 500), attributes,
+      unit: text(row.unit, 80), currency, basis: text(row.basis, 500),
+      withdrawn: withdrawn === true, backfill: backfill === true,
+      correctsExternalId, correctsVersion, attributes,
     };
     records.push({ ...normalized, payloadHash: hash(normalized) });
   });

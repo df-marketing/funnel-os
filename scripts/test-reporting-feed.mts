@@ -25,6 +25,7 @@ const feed = {
       basis: "90-day realized net revenue / eligible acquired customers",
       numerator: 123450,
       denominator: 100,
+      backfill: true,
       attributes: { historicalBackfill: true },
     },
     {
@@ -50,6 +51,8 @@ if (!valid.ok) throw new Error("unreachable");
 assert.equal(valid.value.records[0].currency, "SGD");
 assert.equal(valid.value.records[1].value, 0, "measured zero remains zero rather than absence");
 assert.equal(valid.value.records[1].status, "inconclusive", "inconclusive experiments remain visible");
+assert.equal(valid.value.records[0].backfill, true, "historical backfill is explicit rather than inferred from an attribute");
+assert.equal(valid.value.records[1].withdrawn, false, "missing withdrawal flag remains backward-compatible and active");
 
 const retry = validateReportingFeed(JSON.parse(JSON.stringify(feed)));
 assert.equal(retry.ok, true);
@@ -59,6 +62,7 @@ assert.equal(retry.value.records[0].payloadHash, valid.value.records[0].payloadH
 assert.equal(validateReportingFeed({ ...feed, sourceCompanyId: "bad tenant name" }).ok, false, "tenant identity must be stable");
 assert.equal(validateReportingFeed({ ...feed, records: [{ ...feed.records[0], basis: null }] }).ok, false, "commercial evidence must state its basis");
 assert.equal(validateReportingFeed({ ...feed, records: [{ ...feed.records[1], experimentRef: null }] }).ok, false, "experiment outcomes must name the experiment");
+assert.equal(validateReportingFeed({ ...feed, records: [{ ...feed.records[0], correctsExternalId: "old", correctsVersion: null }] }).ok, false, "correction lineage must name both record and version");
 assert.equal(validateReportingFeed({ ...feed, hasMore: true, nextCursor: null }).ok, true, "cursor advancement is a transport check performed by the sync worker");
 assert.equal(reportingDay("2026-11-30T16:30:00.000Z", "Asia/Kuala_Lumpur"), "2026-12-01", "reporting days respect the configured timezone");
 assert.equal(reportingMonth("2026-11-30T16:30:00.000Z", "Asia/Kuala_Lumpur"), "2026-12", "month boundaries use reporting time rather than UTC");
@@ -73,6 +77,9 @@ assert.match(migration, /for update of s skip locked/, "scheduled workers claim 
 assert.match(migration, /revoke all on function claim_integration_reporting_streams\(integer\) from public, anon, authenticated/, "browser roles cannot claim workers");
 assert.match(migration, /grant execute on function claim_integration_reporting_streams\(integer\) to service_role/, "only the server worker may claim streams");
 assert.match(migration, /claim_integration_reporting_stream\(p_stream_id uuid\)/, "manual recovery syncs use an atomic per-stream lease");
+assert.match(migration, /withdrawn boolean not null default false/, "withdrawals are new versions rather than deletes");
+assert.match(migration, /corrects_external_id text/, "correction lineage is stored explicitly");
+assert.match(migration, /backfill boolean not null default false/, "backfill is explicit evidence metadata");
 assert.match(migration, /revoke all on function claim_integration_reporting_stream\(uuid\) from public, anon, authenticated/, "browser roles cannot claim manual sync leases");
 assert.match(migration, /grant execute on function claim_integration_reporting_stream\(uuid\) to service_role/, "only the GT server may claim a manual sync lease");
 

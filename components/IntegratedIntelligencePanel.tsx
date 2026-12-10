@@ -7,6 +7,7 @@ type Row = {
   record_type: string; external_id: string; source_version: string;
   observed_at: string; received_at: string; subject_ref: string | null;
   product_ref: string | null; segment_ref: string | null; campaign_ref: string | null;
+  withdrawn: boolean; backfill: boolean; corrects_external_id: string | null; corrects_source_version: string | null;
   experiment_ref: string | null; transaction_ref: string | null; metric_ref: string | null;
   status: string | null; value: number | null; numerator: number | null; denominator: number | null;
   unit: string | null; currency: string | null; basis: string | null;
@@ -24,7 +25,7 @@ export async function IntegratedIntelligencePanel({ clientId, params }: { client
   const db = createAdminClient();
   if (!db) return <div className="notice"><span className="ico">!</span><div><b>Database unavailable.</b><br />{MISSING_KEY_MESSAGE}</div></div>;
   const [recordsResult, basisResult] = await Promise.all([db.from("integration_reporting_records").select(
-    "record_id, source_system, source_company_id, record_type, external_id, source_version, observed_at, received_at, subject_ref, product_ref, segment_ref, campaign_ref, experiment_ref, transaction_ref, metric_ref, status, value, numerator, denominator, unit, currency, basis",
+    "record_id, source_system, source_company_id, record_type, external_id, source_version, observed_at, received_at, subject_ref, product_ref, segment_ref, campaign_ref, experiment_ref, transaction_ref, metric_ref, status, value, numerator, denominator, unit, currency, basis, withdrawn, backfill, corrects_external_id, corrects_source_version",
   ).eq("gt_client_id", clientId).order("received_at", { ascending: false }).limit(5000),
   db.from("integration_source_bindings").select("reporting_timezone").eq("gt_client_id", clientId).not("reporting_timezone", "is", null).limit(1).maybeSingle()]);
   if (recordsResult.error) return <div className="notice"><span className="ico">!</span><div><b>Integrated intelligence is unavailable.</b><br />{recordsResult.error.message}</div></div>;
@@ -36,7 +37,12 @@ export async function IntegratedIntelligencePanel({ clientId, params }: { client
     const key = `${row.source_system}\u0000${row.source_company_id}\u0000${row.external_id}`;
     if (!latest.has(key)) latest.set(key, row);
   }
-  const active = [...latest.values()];
+  const latestRows = [...latest.values()];
+  const corrected = new Set(latestRows.filter((row) => row.corrects_external_id).map((row) =>
+    `${row.source_system}\u0000${row.source_company_id}\u0000${row.corrects_external_id}`));
+  const active = latestRows.filter((row) => !row.withdrawn &&
+    !corrected.has(`${row.source_system}\u0000${row.source_company_id}\u0000${row.external_id}`));
+  const withdrawnCount = latestRows.length - active.length;
   const months = [...new Set(active.map((row) => reportingMonth(row.observed_at, timeZone)))].sort().reverse();
   const requested = params.intelligenceMonth;
   const month = requested && /^\d{4}-\d{2}$/.test(requested) && months.includes(requested) ? requested : months[0] ?? null;
@@ -65,7 +71,7 @@ export async function IntegratedIntelligencePanel({ clientId, params }: { client
       <strong>These are source-published measurements, not totals invented by GT.</strong>
       <p>Each measurement keeps its source version, unit, basis, references and freshness. GT does not sum incompatible bases or treat missing evidence as zero.</p></div>
     {!active.length ? <div className="notice info"><span className="ico">?</span><div><b>No integrated reporting evidence has synced for this client.</b><br />Configure and validate the reporting-read connection, enable it, then run the first sync.</div></div> : <>
-      <div className="intelligence-status"><span>{active.length} latest records</span><span>{latestReceipt ? `Last received ${new Date(latestReceipt).toLocaleString()}` : "Never received"}</span><span>{new Set(active.map((row) => row.source_system)).size} connected source(s)</span><span>{timeZone} reporting time</span></div>
+      <div className="intelligence-status"><span>{active.length} active latest records</span>{withdrawnCount ? <span>{withdrawnCount} withdrawn (audit only)</span> : null}<span>{latestReceipt ? `Last received ${new Date(latestReceipt).toLocaleString()}` : "Never received"}</span><span>{new Set(active.map((row) => row.source_system)).size} connected source(s)</span><span>{timeZone} reporting time</span></div>
       <div className="report-months"><span className="filter-label">Evidence month</span><div className="filter-opts">{months.map((key) => <Link className="filter-opt" aria-pressed={key === month} href={href(key)} key={key}>{monthLabel(key)}</Link>)}</div></div>
       <section className="report-section"><div className="report-section-head"><div><span className="report-kicker">Commercial evidence</span><h2>Revenue, value and retention measurements</h2></div><p>{commercial.length} source-published measurements</p></div>
         <EvidenceRows rows={commercial} empty="No commercial or retention measurements were published for this month." /></section>
@@ -87,6 +93,8 @@ function EvidenceRows({ rows, empty }: { rows: Row[]; empty: string }) {
     <strong>{shown(row)}</strong>
     <dl>
       {row.status ? <><dt>Status</dt><dd>{row.status}</dd></> : null}
+      {row.backfill ? <><dt>Delivery</dt><dd>Historical backfill</dd></> : null}
+      {row.corrects_external_id ? <><dt>Correction</dt><dd>{row.corrects_external_id} · v{row.corrects_source_version}</dd></> : null}
       {row.numerator !== null || row.denominator !== null ? <><dt>Evidence</dt><dd>{row.numerator ?? "—"} / {row.denominator ?? "—"}</dd></> : null}
       {row.product_ref ? <><dt>Product</dt><dd>{row.product_ref}</dd></> : null}
       {row.segment_ref ? <><dt>Segment</dt><dd>{row.segment_ref}</dd></> : null}

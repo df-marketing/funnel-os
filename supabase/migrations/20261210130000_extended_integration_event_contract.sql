@@ -83,7 +83,10 @@ declare
   v_refund_date date;
   v_transaction_owner integration_business_events%rowtype;
   v_stage_mapping integration_entity_mappings%rowtype;
+  v_product_mapping integration_entity_mappings%rowtype;
   v_projection_event_type text;
+  v_projection_product text;
+  v_effective_product_ref text;
   v_contact_id uuid;
   v_projected_id uuid;
   v_is_lead boolean := false;
@@ -102,12 +105,32 @@ begin
       if found and v_transaction_owner.origin_event_id <> coalesce(p_corrects_origin_event_id, p_origin_event_id) then
         return jsonb_build_object('result', 'transaction_conflict', 'businessEventId', v_transaction_owner.business_event_id);
       end if;
+      v_effective_product_ref := case when lower(coalesce(p_product_ref, '')) in ('preview', 'middle')
+        then lower(p_product_ref) else null end;
+      if v_effective_product_ref is null and p_product_ref is not null then
+        select * into v_product_mapping from integration_entity_mappings
+        where gt_client_id = p_gt_client_id and source_system = p_transport_source
+          and source_company_id = p_source_company_id and entity_type = 'product'
+          and external_id = p_product_ref and active
+        order by mapping_version desc limit 1;
+        if found then
+          select jm.product into v_effective_product_ref
+          from journey_metrics jm
+          where jm.metric = v_product_mapping.gt_reference
+            and jm.source = 'events' and jm.event_type = 'sale'
+            and jm.product in ('preview', 'middle')
+            and (jm.client_id = p_gt_client_id or jm.client_id is null)
+          order by (jm.client_id = p_gt_client_id) desc
+          limit 1;
+        end if;
+      end if;
     end if;
     v_decision := ingest_integration_event_v1(
       p_transport_source, p_source_company_id, p_delivery_id, p_gt_client_id,
       p_contract_version, p_origin_system, p_origin_event_id, p_payload_hash,
       p_event_kind, p_event_name, p_occurred_at, p_subject_key, p_email, p_phone,
-      p_product_ref, p_stage_ref, p_round_id, p_amount, p_currency,
+      case when p_event_kind = 'purchase' then coalesce(v_effective_product_ref, p_product_ref) else p_product_ref end,
+      p_stage_ref, p_round_id, p_amount, p_currency,
       p_corrects_origin_event_id, p_payload
     );
     if p_event_kind = 'purchase' and v_decision->>'result' = 'accepted' then
@@ -221,8 +244,21 @@ begin
         and source_company_id = p_source_company_id and entity_type = 'stage'
         and external_id = p_stage_ref and active
       order by mapping_version desc limit 1;
-      v_projection_event_type := case when found and v_stage_mapping.gt_reference in ('lead', 'attendance')
-        then v_stage_mapping.gt_reference else null end;
+      v_projection_event_type := null;
+      v_projection_product := null;
+      if found then
+        if v_stage_mapping.gt_reference in ('lead', 'attendance') then
+          v_projection_event_type := v_stage_mapping.gt_reference;
+        else
+          select jm.event_type, jm.product into v_projection_event_type, v_projection_product
+          from journey_metrics jm
+          where jm.metric = v_stage_mapping.gt_reference
+            and jm.source = 'events'
+            and (jm.client_id = p_gt_client_id or jm.client_id is null)
+          order by (jm.client_id = p_gt_client_id) desc
+          limit 1;
+        end if;
+      end if;
       v_projection_status := case when v_projection_event_type is null then 'pending_mapping' else 'counted' end;
     end if;
   elsif p_event_kind = 'refund' then
@@ -283,6 +319,7 @@ begin
       v_projected_id := v_corrected.projected_event_id;
       update events set
         contact_id = v_contact_id, round_id = v_round_id, event_type = v_projection_event_type,
+        product = v_projection_product,
         event_date = p_occurred_at,
         lead_round_id = case when v_projection_event_type = 'lead' then v_round_id else lead_round_id end,
         attribution_method = 'integration', source = upper(p_origin_system),
@@ -290,10 +327,10 @@ begin
       where event_id = v_projected_id;
     else
       insert into events(
-        contact_id, round_id, event_type, event_date, lead_round_id,
+        contact_id, round_id, event_type, product, event_date, lead_round_id,
         attribution_method, source, is_lead
       ) values (
-        v_contact_id, v_round_id, v_projection_event_type, p_occurred_at,
+        v_contact_id, v_round_id, v_projection_event_type, v_projection_product, p_occurred_at,
         case when v_projection_event_type = 'lead' then v_round_id else null end,
         'integration', upper(p_origin_system),
         case when v_projection_event_type = 'lead' then true else v_is_lead end
@@ -377,6 +414,7 @@ declare
   v_round_id text;
   v_round_count integer;
   v_event_type text;
+  v_event_product text;
   v_contact_id uuid;
   v_projected_id uuid;
   v_email text;
@@ -404,7 +442,7 @@ begin
     limit greatest(1, least(coalesce(p_limit, 500), 2000))
     for update skip locked
   loop
-    v_round_id := null; v_round_count := 0; v_event_type := null;
+    v_round_id := null; v_round_count := 0; v_event_type := null; v_event_product := null;
     v_contact_id := null; v_projected_id := null; v_purchase := null;
     if r.requested_round_id is not null then
       select round_id into v_round_id from rounds
@@ -422,7 +460,19 @@ begin
         and source_company_id = p_source_company_id and entity_type = 'stage'
         and external_id = r.stage_ref and active
       order by mapping_version desc limit 1;
-      v_event_type := case when found and v_mapping.gt_reference in ('lead', 'attendance') then v_mapping.gt_reference else null end;
+      if found then
+        if v_mapping.gt_reference in ('lead', 'attendance') then
+          v_event_type := v_mapping.gt_reference;
+        else
+          select jm.event_type, jm.product into v_event_type, v_event_product
+          from journey_metrics jm
+          where jm.metric = v_mapping.gt_reference
+            and jm.source = 'events'
+            and (jm.client_id = p_gt_client_id or jm.client_id is null)
+          order by (jm.client_id = p_gt_client_id) desc
+          limit 1;
+        end if;
+      end if;
       if v_event_type is not null then
         v_email := nullif(r.payload #>> '{event,subject,email}', '');
         v_phone := nullif(r.payload #>> '{event,subject,phone}', '');
@@ -437,10 +487,10 @@ begin
         select exists(select 1 from events where contact_id = v_contact_id and event_type = 'lead' and event_date <= r.occurred_at)
           into v_is_lead;
         insert into events(
-          contact_id, round_id, event_type, event_date, lead_round_id,
+          contact_id, round_id, event_type, product, event_date, lead_round_id,
           attribution_method, source, is_lead
         ) values (
-          v_contact_id, v_round_id, v_event_type, r.occurred_at,
+          v_contact_id, v_round_id, v_event_type, v_event_product, r.occurred_at,
           case when v_event_type = 'lead' then v_round_id else null end,
           'integration', upper(r.origin_system), case when v_event_type = 'lead' then true else v_is_lead end
         ) returning event_id into v_projected_id;

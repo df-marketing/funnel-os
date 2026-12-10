@@ -1,6 +1,6 @@
 # GU → GT ← GS integration readiness
 
-Status: **managed-connection and contract 1.1 code built and regression-tested; new migrations are not applied and nothing is deployed or enabled**.
+Status: **GT contract hardening is built and regression-tested locally; the three new migrations are not applied and this branch is not pushed, deployed or enabled**.
 
 This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx` without changing existing imports, reports, client handles or production data.
 
@@ -8,7 +8,7 @@ This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx`
 
 - Repository: GroundTruth / Funnel OS
 - Base commit: `c606759f95b877a05b83203a2679ef58fec6b644`
-- Integration branch: `codex/gu-gt-gs-integration`
+- Integration branch: `codex/gu-gt-gs-integration` (local only until release approval)
 - Runtime inspected: Node.js 24.22.3, Next.js 15, Supabase JS 2.45
 - Test backend: isolated Supabase API `127.0.0.1:56321`, database `127.0.0.1:56322`; isolated GT app `127.0.0.1:3002`
 - Production: not read, modified, migrated or deployed
@@ -36,7 +36,25 @@ Every source/company pair must be agreed across the three laptops before enablin
 - `POST /api/integration/client-handle` reserves the GT handle for a GU `sourceClientId`.
 - `POST /api/integration/funnel-schema` replaces the GU-owned journey after ownership verification.
 - `POST /api/integration/client-user` grants the GU user access only under the existing account rules.
-- `GET /api/integration/actuals` and the existing reporting routes continue to read by GT handle.
+- `GET /api/integration/funnel-schema`, `GET /api/integration/actuals` and `GET /api/integration/intelligence` read by GT handle and support tenant-scoped credentials. The prior shared/read-only key remains a compatibility fallback.
+
+### Tenant-scoped read contract
+
+New least-privilege read credentials use `x-integration-key` together with:
+
+- `x-integration-source: gu|gs`
+- `x-source-company-id: <GU client UUID or GS workspace ID>`
+- `clientId=<claimed GT handle>` in the route query
+
+GT verifies the source binding owns that handle, the binding is enabled, and the exact capability is enabled before comparing the credential hash:
+
+| Route | Capability |
+|---|---|
+| `GET /api/integration/funnel-schema?clientId=...` | `schema_read` |
+| `GET /api/integration/actuals?clientId=...&from=YYYY-MM-DD&to=YYYY-MM-DD` | `actuals_read` |
+| `GET /api/integration/intelligence?clientId=...&from=YYYY-MM-DD&to=YYYY-MM-DD` | `intelligence_read` |
+
+Failure codes distinguish `unknown_binding`, `tenant_mismatch`, `binding_disabled`, `capability_disabled`, `unauthorized` and server configuration failure. GT staff issue/rotate each inbound capability independently; the cleartext key is shown once and only its SHA-256 hash is stored.
 
 ## New measured-event contract
 
@@ -49,6 +67,8 @@ The route is unavailable unless all three gates pass:
 3. the matching row in `integration_source_bindings` exists, matches the requested GT handle and has `enabled=true`
 
 The broad `INTEGRATION_SHARED_KEY` does not authorize event writes.
+
+Before sending a fact, a caller can use `POST /api/integration/events/validate` with the same key and `{ sourceSystem, sourceCompanyId, clientId }`. This verifies credential, ownership, environment, enabled state and supported contract versions without inserting a fact, receipt or projection.
 
 ### Request
 
@@ -91,7 +111,7 @@ Contract 1.0 remains accepted unchanged. Contract 1.1 supports `enquiry`, `acqui
 - purchase projects to a GT `sale` and requires non-negative `amount` plus ISO currency;
 - contract 1.1 purchases also require an authoritative `transactionRef`;
 - refunds require their own `transactionRef`, the reversed purchase's `reversesTransactionRef`, amount and currency; they affect the projected sale only after that purchase resolves unambiguously;
-- CRM progression and qualification retain their source `stageRef` and remain `pending_mapping` until an explicit tenant stage mapping permits projection;
+- CRM progression and qualification retain their source `stageRef` and remain `pending_mapping` until an explicit tenant stage mapping points to an events-backed `journey_metrics.metric`; GT then resolves the configured event type/product for that client (client-scoped definitions win over global definitions);
 - nurture and retention remain canonical customer evidence rather than being mislabeled as leads or sales;
 - audit is retained but never counted as a sale or funnel conversion;
 - transport/message delivery is represented by `integration_transport_receipts`, not by a sale.
@@ -139,6 +159,7 @@ Successful responses return:
 - A correction uses a new `originEventId` plus `correctsOriginEventId`.
 - A correction preserves the prior canonical payload, marks it superseded and updates the single projected GT fact atomically.
 - A correction cannot silently turn a previously counted fact into an unresolved fact.
+- Product aliases may map to GT's declared preview/middle sale metrics. GT refuses a managed financial mapping that does not resolve to an existing sale metric/product rather than guessing its monetary meaning.
 
 ## Managed connection screen
 
@@ -146,7 +167,7 @@ Authorized GT staff have a client-scoped **Integrations** view. It provides:
 
 - the claimed GT handle, trusted GT base URL, event endpoint and current contract version;
 - separate GU client and GS workspace bindings, saved disabled by default;
-- independently revocable event-write credentials (hashed at rest) and reporting-read credentials (AES-256-GCM encrypted at rest);
+- independently revocable `event_write`, `schema_read`, `actuals_read` and `intelligence_read` credentials (hashed at rest), plus outbound reporting-read credentials (AES-256-GCM encrypted at rest);
 - HTTPS and origin allowlisting for outbound reporting checks, plus identity verification against the configured source company/workspace;
 - explicit validation before enablement, masked rotation metadata and an audit trail;
 - versioned mappings for customer, product, stage, segment/cohort, campaign/media, landing page, experiment, event and transaction references;
@@ -197,12 +218,16 @@ The protected GS/GU read endpoint returns one cursor page:
     "numerator": 123450,
     "denominator": 100,
     "basis": "90-day realized net revenue / eligible acquired customers",
+    "withdrawn": false,
+    "backfill": true,
+    "correctsExternalId": null,
+    "correctsVersion": null,
     "attributes": { "historicalBackfill": true }
   }]
 }
 ```
 
-Supported record types are `customer_profile`, `segment_membership`, `commercial_measurement`, `nurture_outcome`, `retention_measurement`, `experiment_outcome` and `acquisition_context`. Measured zero remains `0`; missing values remain `null`; inconclusive results remain explicitly labelled.
+Supported record types are `customer_profile`, `segment_membership`, `commercial_measurement`, `nurture_outcome`, `retention_measurement`, `experiment_outcome` and `acquisition_context`. Measured zero remains `0`; missing values remain `null`; inconclusive results remain explicitly labelled. A withdrawal is a new version with `withdrawn:true`, not a delete. A correction supplies both `correctsExternalId` and `correctsVersion`. Backfill is explicit and remains evidence rather than silently triggering or replacing current GT facts.
 
 ## Occurrence, receipt and reporting semantics
 
@@ -213,12 +238,13 @@ Supported record types are `customer_profile`, `segment_membership`, `commercial
 - Ambiguous or missing rounds retain the canonical fact with `pending_round`; the response clearly says `counted:false`.
 - Existing acquisition/event `roundBasis` remains query behavior and is not rewritten by ingestion.
 
-## Verification still required with the other laptops
+## Verification still required across the three systems
 
-1. GU must finish its isolated producer/outbox work and agree the real staging crosswalk with GT and GS.
-2. Run one coordinated Company A/B delivery from the actual isolated GU and GS applications, rather than GT's contract harness.
-3. Exercise wrong key, producer downtime and recovery across the real three-process path.
-4. Record the coordinated evidence against the workbook before any push, migration or release decision.
+1. GU must implement/call the scoped validation and read contracts with the agreed source/client headers; its reviewed readiness report explicitly describes a tested foundation, not completed automatic integration.
+2. GS must publish its own staging contracts and credentials; GT cannot prove GS form/context/intelligence behavior from the GT repository.
+3. Apply only the three reviewed additive GT migrations to an isolated database and run the database-backed ingestion/reconciliation harness. Local Docker was unavailable during this hardening pass, so the new SQL changes have static/type/build coverage but not a fresh database runtime proof yet.
+4. Run coordinated synthetic Company A/B deliveries from the real GU and GS applications. Prove tenant isolation, exact replay, changed-payload conflict, correction/withdrawal, producer downtime recovery and backfill before production activation.
+5. Record release SHA, deployment URL/environment, applied migration hashes and operator recovery evidence. API success by itself is not end-to-end completion.
 
 ## Local code and regression results
 
@@ -240,10 +266,11 @@ These checks ran against the isolated worktree and local GT database. They do no
 | GT-13 finding review | `test:report-workflow` | passed |
 | GT-14 PowerPoint export | `test:report-powerpoint` | passed |
 | GT-15 ownership/handoff boundary | `test:integration-events` | passed |
+| GT-15 scoped read/validation boundary | `test:integration-read-auth`, `test:managed-integrations`, `test:reporting-feed` | passed |
 | GT-15 database-backed handoff | `test:integration-events-db` | passed: disabled gate, A/B isolation, GU retry, GS relay dedupe, changed-payload conflict, correction lineage, pending round, actuals reconciliation |
-| Whole application | `npm run typecheck`, `npm run build` | passed; `/api/integration/events` present in build |
+| Whole application | TypeScript no-emit, production Next.js build | passed; event validation, schema, actuals and intelligence routes present in build |
 
-Only `20261209120000_versioned_integration_event_ingestion.sql` was applied to the isolated GT database. The RPC is executable by `service_role` (and its owning `postgres` role), not by `anon` or `authenticated`. Each completed harness run produced exactly one counted lead projection per test company, with retries/relays deduplicated, correction predecessors preserved as `superseded`, unresolved events retained as `pending_round`, and transport receipts retained. All four test bindings were returned to `enabled=false` afterward.
+Earlier isolated testing applied only `20261209120000_versioned_integration_event_ingestion.sql`. This hardening pass did not apply `20261210120000_managed_integration_connections.sql`, `20261210130000_extended_integration_event_contract.sql` or `20261210140000_integration_reporting_feed.sql` anywhere. No hosted database or client data was read or changed.
 
 The sandbox restore lacked the normal server-side read grants on existing GT tables. Read-only `service_role` access was restored locally so the existing `/api/integration/actuals` route could be exercised; no production permissions changed. The route was also updated to pass the complete current `fo_cut` signature, avoiding ambiguity while older and newer overloads coexist during a rolling migration.
 

@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 
 export const INTEGRATION_SOURCES = ["gu", "gs"] as const;
 export const CONNECTION_CAPABILITIES = [
-  "event_write", "reporting_read", "schema_read", "actuals_read",
+  "event_write", "reporting_read", "schema_read", "actuals_read", "intelligence_read",
 ] as const;
 
 export type IntegrationSource = (typeof INTEGRATION_SOURCES)[number];

@@ -171,6 +171,7 @@ const v11Migration = readFileSync(new URL(
 assert.match(v11Migration, /pending_mapping/, "unmapped CRM meanings are preserved without becoming generic leads");
 assert.match(v11Migration, /pending_transaction/, "unresolved refunds remain canonical and uncounted");
 assert.match(v11Migration, /reverses_transaction_ref/, "refund lineage is stored explicitly");
+assert.match(v11Migration, /from journey_metrics jm[\s\S]*jm\.client_id = p_gt_client_id/, "mapped CRM stages resolve through the client's declared journey metric vocabulary");
 assert.match(v11Migration, /revoke all on function ingest_integration_event_v2[\s\S]*from public, anon, authenticated/, "the v1.1 function is not client executable");
 assert.match(v11Migration, /grant execute on function ingest_integration_event_v2[\s\S]*to service_role/, "only the server role receives v1.1 execution");
 

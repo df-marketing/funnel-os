@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { checkIntegrationKey, MISSING_INTEGRATION_KEY_MESSAGE } from "@/lib/integration/auth";
+import { authorizeIntegrationRead, scopedReadStatus } from "@/lib/integration/read-auth";
 import { coverageEnds, lastImported, staleness, type ImportStatusRow } from "@/lib/integration/coverage";
 import { isIsoDay, JOURNEY_METRIC_KEYS, type SourceType } from "@/lib/integration/schema";
 import type { Metrics } from "@/lib/funnel/spine";
@@ -29,10 +29,6 @@ type ParkedCut = {
 
 /** Ground Up pulls the same filtered totals the Funnel OS UI reads. */
 export async function GET(request: Request) {
-  const key = checkIntegrationKey(request, "read");
-  if (key === "unconfigured") return NextResponse.json({ error: MISSING_INTEGRATION_KEY_MESSAGE }, { status: 503 });
-  if (key !== "ok") return new NextResponse(null, { status: 401 });
-
   const url = new URL(request.url);
   const clientId = url.searchParams.get("clientId");
   const from = url.searchParams.get("from");
@@ -42,6 +38,10 @@ export async function GET(request: Request) {
   if (!clientId || !isIsoDay(from) || !isIsoDay(to) || from > to) {
     return NextResponse.json({ error: "clientId, from and to (YYYY-MM-DD, from <= to) are required" }, { status: 400 });
   }
+  const db = createAdminClient();
+  if (!db) return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 503 });
+  const access = await authorizeIntegrationRead({ request, db, clientId, capability: "actuals_read" });
+  if (access.code !== "ok") return NextResponse.json({ ok: false, code: access.code }, { status: scopedReadStatus(access.code) });
   // fo_cut only honours p_offer on v_metrics_by_offer. Accepting it here and
   // passing it to v_metrics_total returned the unsplit totals under a filtered
   // heading — refuse it instead, and say where the split actually lives.
@@ -50,9 +50,6 @@ export async function GET(request: Request) {
       error: "offer is not a filter on this endpoint: these are whole-funnel totals, and only the purchase stages differ by offer. Read the preview_purchases and middle_purchases stages instead.",
     }, { status: 400 });
   }
-
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 503 });
 
   // Overlap, not containment — a round that started before the window and ran
   // into it is part of that window's story (0023).

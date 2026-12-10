@@ -29,7 +29,7 @@ async function audit(db: NonNullable<ReturnType<typeof createAdminClient>>, args
 }
 
 async function clientExists(db: NonNullable<ReturnType<typeof createAdminClient>>, clientId: string) {
-  const { data, error } = await db.from("clients").select("client_id").eq("client_id", clientId).maybeSingle();
+  const { data, error } = await db.from("client_journey_config").select("client_id").eq("client_id", clientId).limit(1).maybeSingle();
   return !error && Boolean(data);
 }
 
@@ -175,17 +175,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, code: "saved", enabled: false, validationStatus: "not_validated" });
   }
 
-  if (action === "issue_event_key") {
+  if (action === "issue_event_key" || action === "issue_inbound_key") {
+    const capability = action === "issue_event_key" ? "event_write" : String(body.capability ?? "");
+    if (!["event_write", "schema_read", "actuals_read", "intelligence_read"].includes(capability)) {
+      return NextResponse.json({ ok: false, code: "invalid_capability" }, { status: 400 });
+    }
+    if (!value.capabilities.includes(capability as typeof value.capabilities[number])) {
+      return NextResponse.json({ ok: false, code: "capability_disabled" }, { status: 409 });
+    }
     const { data: binding } = await db.from("integration_source_bindings").select("source_company_id")
       .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId).maybeSingle();
     if (!binding) return NextResponse.json({ ok: false, code: "save_required", error: "Save the disabled connection before issuing a key." }, { status: 409 });
     const issued = issueIntegrationSecret(value.sourceSystem);
     const { data: current } = await db.from("integration_credentials").select("credential_id")
       .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId)
-      .eq("capability", "event_write").eq("status", "active").maybeSingle();
+      .eq("capability", capability).eq("status", "active").maybeSingle();
     const { error } = await db.rpc("rotate_integration_credential", {
       p_source_system: value.sourceSystem, p_source_company_id: value.sourceCompanyId,
-      p_gt_client_id: value.clientId, p_capability: "event_write",
+      p_gt_client_id: value.clientId, p_capability: capability,
       p_key_prefix: issued.prefix, p_secret_hash: issued.hash, p_encrypted_secret: null,
     });
     if (error) return NextResponse.json({ ok: false, code: "credential_issue_failed", error: error.message }, { status: 500 });
@@ -193,9 +200,10 @@ export async function POST(request: Request) {
       auth_mode: "scoped", validation_status: "not_validated", enabled: false,
       updated_at: new Date().toISOString(),
     }).eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId);
-    await audit(db, { ...value, action: current ? "event_key_rotated" : "event_key_issued" });
+    await audit(db, { ...value, action: current ? "inbound_key_rotated" : "inbound_key_issued", detail: { capability } });
     return NextResponse.json({
       ok: true, code: current ? "credential_rotated" : "credential_issued",
+      capability,
       secret: issued.secret,
       warning: "Copy this key now. GroundTruth will not display it again.",
     });
@@ -229,11 +237,12 @@ export async function POST(request: Request) {
   if (action === "validate") {
     const requested = value.capabilities;
     let validationError: string | null = null;
-    if (requested.includes("event_write")) {
+    const inbound = requested.filter((capability) => capability !== "reporting_read");
+    for (const capability of inbound) {
       const { data } = await db.from("integration_credentials").select("credential_id")
         .eq("source_system", value.sourceSystem).eq("source_company_id", value.sourceCompanyId)
-        .eq("gt_client_id", value.clientId).eq("capability", "event_write").eq("status", "active").maybeSingle();
-      if (!data) validationError = "Issue an event-write key before validating this capability.";
+        .eq("gt_client_id", value.clientId).eq("capability", capability).eq("status", "active").maybeSingle();
+      if (!data) { validationError = `Issue a ${capability} key before validating this capability.`; break; }
     }
     if (!validationError && requested.includes("reporting_read")) {
       if (!value.endpointUrl) validationError = "A reporting-read endpoint is required.";
@@ -334,6 +343,24 @@ export async function POST(request: Request) {
     const gtReference = typeof body.gtReference === "string" ? body.gtReference.trim() : "";
     if (!MAPPING_ENTITY_TYPES.has(entityType) || !externalId || !gtReference) {
       return NextResponse.json({ ok: false, code: "invalid_mapping", error: "Choose an entity type and supply both source and GT references." }, { status: 400 });
+    }
+    if ((entityType === "stage" || entityType === "product") && !(entityType === "stage" && ["lead", "attendance"].includes(gtReference))) {
+      const [scoped, global] = await Promise.all([
+        db.from("journey_metrics").select("metric, event_type, product").eq("client_id", value.clientId).eq("metric", gtReference).eq("source", "events").limit(1).maybeSingle(),
+        db.from("journey_metrics").select("metric, event_type, product").is("client_id", null).eq("metric", gtReference).eq("source", "events").limit(1).maybeSingle(),
+      ]);
+      if (scoped.error || global.error) return NextResponse.json({ ok: false, code: "mapping_validation_failed", error: (scoped.error ?? global.error)?.message }, { status: 500 });
+      if (!scoped.data && !global.data) return NextResponse.json({
+        ok: false, code: "unknown_gt_measurement",
+        error: "Stage and product mappings must reference an events-backed journey_metrics.metric configured for this client (or a global metric).",
+      }, { status: 422 });
+      const metric = scoped.data ?? global.data;
+      if (entityType === "product" && (metric?.event_type !== "sale" || !["preview", "middle"].includes(metric?.product ?? ""))) {
+        return NextResponse.json({
+          ok: false, code: "unsupported_financial_mapping",
+          error: "GT financial projections currently require a sale metric whose declared product is preview or middle. Other product meanings remain canonical evidence until a financial metric is configured.",
+        }, { status: 422 });
+      }
     }
     const metadata = typeof body.metadata === "object" && body.metadata && !Array.isArray(body.metadata) ? body.metadata : {};
     const { data: mapping, error } = await db.rpc("save_integration_entity_mapping", {

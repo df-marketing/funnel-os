@@ -30,7 +30,7 @@ create table if not exists integration_credentials (
   source_system text not null check (source_system in ('gu', 'gs')),
   source_company_id text not null,
   gt_client_id text not null,
-  capability text not null check (capability in ('event_write', 'reporting_read', 'schema_read', 'actuals_read')),
+  capability text not null check (capability in ('event_write', 'reporting_read', 'schema_read', 'actuals_read', 'intelligence_read')),
   key_prefix text not null,
   secret_hash text,
   encrypted_secret text,
@@ -44,6 +44,15 @@ create table if not exists integration_credentials (
     references integration_source_bindings(source_system, source_company_id)
     on update cascade on delete cascade
 );
+
+-- Keep an app-first / migration-retry rollout additive when the table already
+-- exists from an earlier preview of this migration.
+alter table integration_credentials
+  drop constraint if exists integration_credentials_capability_check;
+alter table integration_credentials
+  add constraint integration_credentials_capability_check check (
+    capability in ('event_write', 'reporting_read', 'schema_read', 'actuals_read', 'intelligence_read')
+  );
 
 create unique index if not exists integration_credentials_one_active_capability
   on integration_credentials(source_system, source_company_id, capability)

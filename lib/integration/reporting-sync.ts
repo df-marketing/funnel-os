@@ -143,6 +143,9 @@ export async function runReportingSync(args: {
           metric_ref: record.metricRef, status: record.status, value: record.value,
           numerator: record.numerator, denominator: record.denominator, unit: record.unit,
           currency: record.currency, basis: record.basis, attributes: record.attributes,
+          withdrawn: record.withdrawn, backfill: record.backfill,
+          corrects_external_id: record.correctsExternalId,
+          corrects_source_version: record.correctsVersion,
           payload_hash: record.payloadHash,
         })));
         if (error) throw new Error(`Could not persist reporting records: ${error.message}`);

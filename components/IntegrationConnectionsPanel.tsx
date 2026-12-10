@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 type Source = "gu" | "gs";
-type Capability = "event_write" | "reporting_read" | "schema_read" | "actuals_read";
+type Capability = "event_write" | "reporting_read" | "schema_read" | "actuals_read" | "intelligence_read";
 type Mapping = { mapping_id: string; entity_type: string; external_id: string; gt_reference: string; mapping_version: number };
 type Binding = {
   source_system: Source;
@@ -32,6 +32,7 @@ const CAPABILITIES: { key: Capability; label: string }[] = [
   { key: "reporting_read", label: "Reporting intelligence reads" },
   { key: "schema_read", label: "Journey schema" },
   { key: "actuals_read", label: "GT actuals" },
+  { key: "intelligence_read", label: "Versioned intelligence" },
 ];
 
 function blank(source: Source): Binding {
@@ -39,7 +40,7 @@ function blank(source: Source): Binding {
     source_system: source, source_company_id: "", display_name: null,
     environment: source === "gs" ? "staging" : "production", endpoint_url: null,
     reporting_timezone: "Asia/Kuala_Lumpur", currency: null,
-    capabilities: source === "gs" ? ["event_write", "reporting_read"] : ["schema_read", "actuals_read"],
+    capabilities: source === "gs" ? ["event_write", "reporting_read"] : ["schema_read", "actuals_read", "intelligence_read"],
     enabled: false, validation_status: "not_validated", last_validated_at: null,
     validation_error: null, credentials: [], streams: [], mappings: [],
   };
@@ -137,14 +138,14 @@ export function IntegrationConnectionsPanel({ clientId }: { clientId: string }) 
         <div className="integration-actions">
           <button className="btn" disabled={Boolean(busy) || !form.source_company_id} onClick={() => request(source, "save")}>Save disabled</button>
           <button className="btn ghost" disabled={Boolean(busy) || !form.source_company_id} onClick={() => request(source, "validate")}>Validate connection</button>
-          <button className="btn ghost" disabled={Boolean(busy) || !form.source_company_id} onClick={() => request(source, "issue_event_key")}>{form.credentials.some((item) => item.capability === "event_write") ? "Rotate event key" : "Issue event key"}</button>
+          {form.capabilities.filter((capability) => capability !== "reporting_read").map((capability) => <button key={capability} className="btn ghost" disabled={Boolean(busy) || !form.source_company_id} onClick={() => request(source, "issue_inbound_key", { capability })}>{form.credentials.some((item) => item.capability === capability) ? `Rotate ${capability}` : `Issue ${capability}`}</button>)}
           <button className="btn" disabled={Boolean(busy) || form.validation_status !== "valid"} onClick={() => request(source, "set_enabled", { enabled: !form.enabled })}>{form.enabled ? "Disable" : "Enable"}</button>
           {form.capabilities.includes("reporting_read") ? <button className="btn ghost" disabled={Boolean(busy) || !form.enabled} onClick={() => request(source, "sync_reporting")}>Sync reporting now</button> : null}
           {form.capabilities.includes("event_write") ? <button className="btn ghost" disabled={Boolean(busy) || !form.enabled} onClick={() => request(source, "reconcile_events")}>Reconcile pending events</button> : null}
         </div>
         {form.capabilities.includes("reporting_read") ? <div className="integration-secret-input"><label>Reporting-read key supplied by {SOURCE_LABEL[source]}<input type="password" autoComplete="new-password" value={reportingSecret[source]} onChange={(e) => setReportingSecret((old) => ({ ...old, [source]: e.target.value }))} /></label><button className="btn ghost" disabled={Boolean(busy) || !reportingSecret[source]} onClick={() => request(source, "save_reporting_key", { secret: reportingSecret[source] })}>Save encrypted key</button></div> : null}
         <div className="integration-mappings">
-          <div><b>Tenant mappings</b><p className="dim">Version source IDs into stable GT references. For CRM stage projection, map the source stage to <code>lead</code> or <code>attendance</code>; other references remain evidence-only. Mapping changes never rewrite earlier evidence.</p></div>
+          <div><b>Tenant mappings</b><p className="dim">Version source IDs into stable GT references. Map a source stage to an events-backed <code>journey_metrics.metric</code> (legacy <code>lead</code>/<code>attendance</code> remain supported). Product mappings must resolve to GT’s declared preview or middle sale metric so financial meaning is never guessed. Mapping changes reconcile pending evidence; they never rewrite prior source payloads.</p></div>
           <div className="integration-mapping-form">
             <select value={mappingDraft[source].entityType} onChange={(e) => setMappingDraft((old) => ({ ...old, [source]: { ...old[source], entityType: e.target.value } }))}>
               {["client", "customer", "product", "stage", "segment", "cohort", "campaign", "ad_set", "ad", "asset", "landing_page", "experiment", "event", "transaction"].map((type) => <option value={type} key={type}>{type.replaceAll("_", " ")}</option>)}

@@ -31,6 +31,10 @@ create table if not exists integration_reporting_records (
   unit text,
   currency text check (currency is null or currency ~ '^[A-Z]{3}$'),
   basis text,
+  withdrawn boolean not null default false,
+  backfill boolean not null default false,
+  corrects_external_id text,
+  corrects_source_version text,
   attributes jsonb not null default '{}'::jsonb,
   payload_hash text not null,
   received_at timestamptz not null default now(),
@@ -39,6 +43,17 @@ create table if not exists integration_reporting_records (
     references integration_source_bindings(source_system, source_company_id)
     on update cascade on delete cascade
 );
+
+alter table integration_reporting_records
+  add column if not exists withdrawn boolean not null default false,
+  add column if not exists backfill boolean not null default false,
+  add column if not exists corrects_external_id text,
+  add column if not exists corrects_source_version text;
+alter table integration_reporting_records
+  drop constraint if exists integration_reporting_records_correction_pair_check;
+alter table integration_reporting_records
+  add constraint integration_reporting_records_correction_pair_check
+  check ((corrects_external_id is null) = (corrects_source_version is null));
 
 create index if not exists integration_reporting_records_client_time
   on integration_reporting_records(gt_client_id, observed_at desc);
@@ -51,13 +66,16 @@ create index if not exists integration_reporting_records_segment
 create index if not exists integration_reporting_records_transaction
   on integration_reporting_records(gt_client_id, transaction_ref)
   where transaction_ref is not null;
+create index if not exists integration_reporting_records_correction
+  on integration_reporting_records(gt_client_id, source_system, source_company_id, corrects_external_id, corrects_source_version)
+  where corrects_external_id is not null;
 
 alter table integration_reporting_records enable row level security;
 revoke all on integration_reporting_records from public, anon, authenticated;
 grant select, insert, update on integration_reporting_records to service_role;
 
 comment on table integration_reporting_records is
-  'Canonical versioned intelligence read from GU/GS. It is evidence, not an automatic rewrite of existing GT reporting facts.';
+  'Canonical versioned intelligence read from GU/GS. Same ID+version+hash is replay; different hash is a discrepancy; corrections and withdrawals are new versions, never silent rewrites or deletes. Backfill remains evidence and does not automatically trigger actions.';
 
 alter table integration_sync_streams
   add column if not exists lease_token uuid,

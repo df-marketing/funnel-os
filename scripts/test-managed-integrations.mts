@@ -13,11 +13,11 @@ const valid = parseConnectionInput({
   endpointUrl: "https://gs.example.test/reporting",
   reportingTimezone: "Asia/Kuala_Lumpur",
   currency: "myr",
-  capabilities: ["event_write", "reporting_read", "event_write"],
+  capabilities: ["event_write", "reporting_read", "intelligence_read", "event_write"],
 });
 assert.equal(valid.ok, true);
 if (!valid.ok) throw new Error("unreachable");
-assert.deepEqual(valid.value.capabilities, ["event_write", "reporting_read"]);
+assert.deepEqual(valid.value.capabilities, ["event_write", "reporting_read", "intelligence_read"]);
 assert.equal(valid.value.currency, "MYR");
 
 assert.equal(parseConnectionInput({ ...valid.value, endpointUrl: "https://user:secret@gs.example.test/path" }).ok, false, "URLs cannot hide credentials");
@@ -61,6 +61,7 @@ assert.match(migration, /revoke all on integration_credentials from public, anon
 assert.match(migration, /grant select, insert, update on integration_credentials to service_role/, "credential operations remain server-side");
 assert.match(migration, /integration_sync_streams/, "durable checkpoint and health state is represented per stream");
 assert.match(migration, /integration_entity_mappings/, "tenant-scoped versioned entity mappings are represented explicitly");
+assert.match(migration, /intelligence_read/, "versioned intelligence reads have their own least-privilege capability");
 assert.match(migration, /create or replace function rotate_integration_credential/, "credential rotation is one database transaction");
 assert.match(migration, /revoke all on function rotate_integration_credential[\s\S]*from public, anon, authenticated/, "browser roles cannot rotate credentials");
 assert.match(migration, /grant execute on function rotate_integration_credential[\s\S]*to service_role/, "only the server may rotate credentials");
