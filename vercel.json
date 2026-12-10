@@ -2,5 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["sin1"],
   "framework": "nextjs",
-  "crons": [{ "path": "/api/integration/sync", "schedule": "*/15 * * * *" }]
+  "crons": [{ "path": "/api/integration/sync", "schedule": "0 0 * * *" }]
 }

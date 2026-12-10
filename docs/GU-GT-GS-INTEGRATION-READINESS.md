@@ -1,6 +1,6 @@
 # GU → GT ← GS integration readiness
 
-Status: **GT contract hardening is built and regression-tested locally; the three new migrations are not applied and this branch is not pushed, deployed or enabled**.
+Status: **GT contract hardening is built and regression-tested; the three additive migrations are applied to GT production and the release is pushed to `dekjie-branch`. Managed bindings and streams remain disabled until an operator validates and enables them.**
 
 This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx` without changing existing imports, reports, client handles or production data.
 
@@ -8,10 +8,10 @@ This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx`
 
 - Repository: GroundTruth / Funnel OS
 - Base commit: `c606759f95b877a05b83203a2679ef58fec6b644`
-- Integration branch: `codex/gu-gt-gs-integration` (local only until release approval)
+- Release branch: `dekjie-branch`
 - Runtime inspected: Node.js 24.22.3, Next.js 15, Supabase JS 2.45
 - Test backend: isolated Supabase API `127.0.0.1:56321`, database `127.0.0.1:56322`; isolated GT app `127.0.0.1:3002`
-- Production: not read, modified, migrated or deployed
+- Production database: migrations `20261210120000`, `20261210130000` and `20261210140000` applied without enabling bindings or changing existing contact, event, round or journey counts
 
 ## Stable identity crosswalk
 
@@ -175,7 +175,7 @@ Authorized GT staff have a client-scoped **Integrations** view. It provides:
 
 Validated reporting-read bindings also create a disabled `reporting_intelligence` stream. Once explicitly enabled:
 
-- `/api/integration/sync` claims due streams with a five-minute database lease every 15 minutes;
+- `/api/integration/sync` claims due streams with a five-minute database lease. The current Vercel Hobby deployment invokes it daily; staff can run a validated stream immediately from the Integrations view, and an approved external scheduler or a Vercel plan upgrade can call the same authenticated route every 15 minutes without a code change;
 - the worker resumes from the stored cursor and accepts at most 500 records per page and 10 pages per run;
 - source system and workspace/client identity must match the binding on every page;
 - identical versions are ignored, a changed payload under the same source version becomes a discrepancy, and no prior version is deleted;
