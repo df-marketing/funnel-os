@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { comparisonStage, stageComparisonView, stageComparison } from "../lib/funnel/stage-comparison";
+import { comparisonStage, isFixedReportingView, stageComparisonView, stageComparison } from "../lib/funnel/stage-comparison";
 import type { Stage } from "../lib/funnel/data";
 import { projectRoundJourney, roundPlotCuts } from "../lib/funnel/round-journey.mjs";
 
@@ -32,9 +32,10 @@ assert.equal(genericClass.by, "variant");
 assert.equal(genericClass.legacy, null);
 assert.equal(stageComparison({ ...sample, stage_metric: "leads", compare_dimension: "events.utm_campaign" }, null).cut, "round");
 
-for (const stage_slug of ["import", "round", "analysis"]) {
+for (const stage_slug of ["import", "round", "analysis", "integrations", "intelligence"]) {
   const reserved = { ...sample, stage_slug };
   const stages = [reserved];
+  assert.equal(isFixedReportingView(stage_slug), true);
   assert.equal(comparisonStage(stages, stage_slug), null);
   assert.equal(comparisonStage(stages, stageComparisonView(stage_slug)), reserved);
   assert.equal(comparisonStage([], stageComparisonView(stage_slug)), null);

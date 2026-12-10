@@ -20,7 +20,7 @@ import { mapColumns, SOURCES } from "../lib/import/sources";
 import { buildTemplate } from "../lib/import/template";
 import { buildIndex, matchRow, normPhone, normEmail, stripPlus } from "../lib/import/identity";
 import { attributeLead, closeRoundFor, resolveProduct, roundFromCampaign, roundOwningCampaign, resolveRoundRef } from "../lib/import/attribute";
-import { planImport, commitPlan, ImportError, roundForWindow } from "../lib/import/pipeline";
+import { planImport, commitPlan, findRoundDateConflicts, ImportError, roundForWindow } from "../lib/import/pipeline";
 import { parseClarityScroll, ClarityError, sessionsFrom, deviceFromName, pageKeyOf } from "../lib/import/clarity";
 import {
   curveOf, biggestDrop, ceilingOf, coverageOf, runsFor, type ScrollRun,
@@ -300,6 +300,25 @@ const ROUNDS = [
   { round_id: "0526-02", client_id: "shely", start_date: "2026-05-13", end_date: "2026-05-19", session_dates: ["2026-05-19"] },
   { round_id: "0526-03", client_id: "shely", start_date: "2026-05-23", end_date: "2026-05-27", session_dates: ["2026-05-27"] },
 ];
+
+console.log("\nImport preview — cross-round dates require review");
+{
+  const conflicts = findRoundDateConflicts([
+    { event_type: "sale", round_id: "0526-02", event_date: "2026-05-23T10:00:00+08:00" },
+    { event_type: "sale", round_id: "0526-02", event_date: "2026-05-23T11:00:00+08:00" },
+    { event_type: "lead", round_id: "0526-02", event_date: "2026-05-14T10:00:00+08:00" },
+  ], ROUNDS);
+  eq("two cross-round sales are grouped into one confirmation", conflicts, [{
+    eventType: "sale",
+    assignedRoundId: "0526-02", assignedRoundLabel: "0526-02",
+    dateRoundId: "0526-03", dateRoundLabel: "0526-03", count: 2,
+  }]);
+
+  const ambiguous = findRoundDateConflicts([
+    { event_type: "sale", round_id: "0526-02", event_date: "2026-05-23T10:00:00+08:00" },
+  ], [...ROUNDS, { ...ROUNDS[1], round_id: "0526-03-b" }]);
+  eq("an ambiguous date does not invent a warning destination", ambiguous, []);
+}
 
 console.log("\nPipeline — leads");
 {

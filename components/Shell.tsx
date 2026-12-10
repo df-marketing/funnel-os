@@ -71,7 +71,7 @@ const href = (client: string, view: string, f?: FilterKey, o?: ReportingViewOpts
  * sidebar. Cadence decides the sidebar — see `cadencesFor` in data.ts — and a
  * URL for the wrong spine is redirected to the right one rather than 404'd.
  */
-export const FIXED_VIEWS = ["import", "unmatched", "rules", "month", "report", "investigate", "builder", "week", "round", "source", "roundsource", "analysis"];
+export const FIXED_VIEWS = ["import", "unmatched", "rules", "integrations", "intelligence", "month", "report", "investigate", "builder", "week", "round", "source", "roundsource", "analysis"];
 
 /** Which tabs are wired to real Supabase data today. Everything else says so. */
 export const WIRED = new Set([
@@ -82,7 +82,7 @@ export const WIRED = new Set([
   // "forms" reads v_form_answer_split and has since the answers landed. Left
   // out of this set it drew its real tables and then a "Not wired yet" notice
   // underneath them, which is the app calling its own working screen broken.
-  "analysis", "import", "unmatched", "acqos", "rules", "forms",
+  "analysis", "import", "unmatched", "acqos", "rules", "integrations", "intelligence", "forms",
 ]);
 
 export function TopBar({
@@ -597,9 +597,17 @@ export function SideNav({
       */}
       {item("roundsource", "Round × source")}
 
-      <div className="nav-group">Report</div>
+      {staff ? (
+        <>
+          <div className="nav-group">
+            Integrated evidence <span className="derived">GU · GS · GT</span>
+          </div>
+          {item("intelligence", "Integrated intelligence")}
+        </>
+      ) : null}
+
+      <div className="nav-group">Monthly report</div>
       {item("report", "1 · Monthly results")}
-      {staff ? item("intelligence", "Integrated intelligence") : null}
       {staff ? <>{item("investigate", "2 · Investigation")}{item("builder", "3 · Report builder")}</> : null}
 
       <div className="nav-group">

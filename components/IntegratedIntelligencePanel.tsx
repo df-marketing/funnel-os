@@ -66,10 +66,10 @@ export async function IntegratedIntelligencePanel({ clientId, params }: { client
   const latestReceipt = active.map((row) => row.received_at).sort().at(-1) ?? null;
 
   return <div className="intelligence-pane">
-    <div className="pane-head"><h1>Integrated intelligence</h1><p>Versioned evidence read from GroundUp and GroundStream. Existing GT imports and calculated metrics remain unchanged.</p></div>
-    <div className="basis-explainer" role="note"><span className="basis-explainer-label">Evidence boundary</span>
-      <strong>These are source-published measurements, not totals invented by GT.</strong>
-      <p>Each measurement keeps its source version, unit, basis, references and freshness. GT does not sum incompatible bases or treat missing evidence as zero.</p></div>
+    <div className="pane-head"><h1>Integrated intelligence</h1><p>GU and GS evidence shown alongside GroundTruth context. This staff reference area is separate from the three-step monthly report.</p></div>
+    <div className="basis-explainer" role="note"><span className="basis-explainer-label">Outside the monthly report workflow</span>
+      <strong>This page is not Step 1, 2 or 3 of the monthly report.</strong>
+      <p>It shows versioned measurements published by GroundUp and GroundStream for staff to review. Existing GT imports, calculated metrics and monthly reports remain unchanged; GT does not sum incompatible bases or treat missing evidence as zero.</p></div>
     {!active.length ? <div className="notice info"><span className="ico">?</span><div><b>No integrated reporting evidence has synced for this client.</b><br />Configure and validate the reporting-read connection, enable it, then run the first sync.</div></div> : <>
       <div className="intelligence-status"><span>{active.length} active latest records</span>{withdrawnCount ? <span>{withdrawnCount} withdrawn (audit only)</span> : null}<span>{latestReceipt ? `Last received ${new Date(latestReceipt).toLocaleString()}` : "Never received"}</span><span>{new Set(active.map((row) => row.source_system)).size} connected source(s)</span><span>{timeZone} reporting time</span></div>
       <div className="report-months"><span className="filter-label">Evidence month</span><div className="filter-opts">{months.map((key) => <Link className="filter-opt" aria-pressed={key === month} href={href(key)} key={key}>{monthLabel(key)}</Link>)}</div></div>

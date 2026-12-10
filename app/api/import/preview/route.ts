@@ -167,6 +167,7 @@ function summarise(p: Plan) {
     source: p.source, fileName: p.fileName, rowCount: p.rowCount, review: p.review,
     coverage: p.coverage, columnMap: p.columnMap, unusedColumns: p.unusedColumns,
     counts: p.counts, attribution: p.attribution, diff: p.diff, warnings: p.warnings,
+    roundDateConflicts: p.roundDateConflicts,
     prerequisite: p.prerequisite,
     ...(p.leadRoundGuard ? { leadDestinations: p.leadRoundGuard.destinations } : {}),
     willWrite: {

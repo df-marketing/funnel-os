@@ -544,6 +544,8 @@ footer b { color: var(--ink-2); }
 .btn:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
 .btn:disabled { opacity: .55; cursor: default; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.confirm-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink); cursor: pointer; }
+.confirm-check input { accent-color: var(--accent); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-ink); color: #fff; }
 .btn.tiny { font-size: 11px; padding: 2px 7px; }
 

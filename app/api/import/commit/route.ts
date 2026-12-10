@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 /**
- * POST /api/import/commit  { batchId }
+ * POST /api/import/commit  { batchId, roundDatesConfirmed? }
  *
  * Applies the staged plan. Committing locks the batch: a later import can add
  * rows or flag a restate, but it can never silently change a number this one
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   if (!db) return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 503 });
 
   try {
-    const { batchId } = await request.json();
+    const { batchId, roundDatesConfirmed } = await request.json();
     if (!batchId) return NextResponse.json({ error: "No batch id." }, { status: 400 });
 
     const { data: batch, error } = await db
@@ -51,6 +51,11 @@ export async function POST(request: Request) {
     }
 
     const plan = batch.staged_payload as unknown as Plan;
+    if (plan.roundDateConflicts?.length && roundDatesConfirmed !== true) {
+      return NextResponse.json({
+        error: "Check the cross-round dates in this preview before committing.",
+      }, { status: 422 });
+    }
     if (batch.source === "leads" || plan.source === "leads") {
       if (batch.source !== plan.source || batch.client_id !== plan.clientId) {
         return NextResponse.json({ error: "The Leads preview does not match this client or source. Upload and preview again." }, { status: 422 });

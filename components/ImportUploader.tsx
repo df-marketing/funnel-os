@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ImportMappingReview, type ConfirmedReview, type ImportMappingView } from "./ImportMappingReview";
 import { LeadRoundEvidence } from "./LeadRoundEvidence";
 import type { LeadDestination, RoundTagEvidence } from "@/lib/import/lead-round-evidence";
+import type { RoundDateConflict } from "@/lib/import/pipeline";
 
 type Summary = {
   unchanged?: boolean;
@@ -16,6 +17,7 @@ type Summary = {
   attribution: { utm: number; dateWindow: number; none: number };
   diff: { newRows: number; changedRows: number; restatements: string[] };
   warnings: string[];
+  roundDateConflicts?: RoundDateConflict[];
   prerequisite: string | null;
   leadDestinations?: LeadDestination[];
   willWrite: { contacts: number; events: number; ads: number; unmatched: number; refunds: number; answers: number };
@@ -58,6 +60,7 @@ export function ImportUploader(props: UploaderProps) {
 function ImportUploaderForScope({ source, label, kind, client, expects }: UploaderProps) {
   const [state, setState] = useState<State>({ phase: "idle" });
   const [dragging, setDragging] = useState(false);
+  const [roundDatesConfirmed, setRoundDatesConfirmed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
@@ -75,6 +78,7 @@ function ImportUploaderForScope({ source, label, kind, client, expects }: Upload
 
   async function inspect(chosen: ChosenFile) {
     const read = ++latestRead.current;
+    setRoundDatesConfirmed(false);
     setState({ phase: "reading" });
     try {
       const response = await fetch("/api/import/inspect", { method: "POST", body: uploadBody(chosen) });
@@ -105,6 +109,7 @@ function ImportUploaderForScope({ source, label, kind, client, expects }: Upload
         return;
       }
       setState({ phase: "staged", batchId: json.batchId, plan: json.plan });
+      setRoundDatesConfirmed(false);
     } catch {
       setState({ phase: "error", message: "Could not reach the server.", detail: [] });
     } finally {
@@ -118,7 +123,7 @@ function ImportUploaderForScope({ source, label, kind, client, expects }: Upload
       const res = await fetch("/api/import/commit", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ batchId }),
+        body: JSON.stringify({ batchId, roundDatesConfirmed }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -139,6 +144,7 @@ function ImportUploaderForScope({ source, label, kind, client, expects }: Upload
       body: JSON.stringify({ batchId }),
     });
     setState({ phase: "idle" });
+    setRoundDatesConfirmed(false);
     router.refresh();
   }
 
@@ -237,8 +243,15 @@ function ImportUploaderForScope({ source, label, kind, client, expects }: Upload
         {(p === "staged" || p === "committing") && <Diff plan={state.plan} />}
 
         {p === "staged" && (
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn primary" onClick={() => commit(state.batchId, state.plan)}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {state.plan.roundDateConflicts?.length ? <label className="confirm-check">
+              <input type="checkbox" checked={roundDatesConfirmed}
+                onChange={(event) => setRoundDatesConfirmed(event.target.checked)} />
+              <span>I checked these dates.</span>
+            </label> : null}
+            <button className="btn primary"
+              disabled={Boolean(state.plan.roundDateConflicts?.length) && !roundDatesConfirmed}
+              onClick={() => commit(state.batchId, state.plan)}>
               {state.plan.unchanged
                 ? "Close unchanged preview"
                 : `Commit ${state.plan.diff.newRows + state.plan.diff.changedRows} rows`}
@@ -308,6 +321,26 @@ function Diff({ plan }: { plan: Summary }) {
           </div>
         </div>
       )}
+
+      {plan.roundDateConflicts?.length ? (
+        <div className="notice" style={{ margin: "0 0 8px" }}>
+          <span className="ico">!</span>
+          <div>
+            <b>Some dates fall into a different round.</b>
+            <ul style={{ margin: "5px 0 0 16px", padding: 0 }}>
+              {plan.roundDateConflicts.map((conflict) => {
+                const noun = conflict.eventType === "sale" ? "sale" :
+                  conflict.eventType === "lead" ? "lead" :
+                  conflict.eventType === "attendance" ? "attendance record" : `${conflict.eventType} row`;
+                return <li key={`${conflict.eventType}:${conflict.assignedRoundId}:${conflict.dateRoundId}`}>
+                  {conflict.count} {noun}{conflict.count === 1 ? "" : "s"} are credited to <b>{conflict.assignedRoundLabel}</b>,
+                  {" but their dates fall in "}<b>{conflict.dateRoundLabel}</b>. Acquisition and Event date will show them in different rounds.
+                </li>;
+              })}
+            </ul>
+          </div>
+        </div>
+      ) : null}
 
       <dl>
         <dt>Will write</dt>

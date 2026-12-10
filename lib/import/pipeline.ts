@@ -23,6 +23,14 @@ import { parseClarityScroll, ClarityError, sessionsFrom, pageKeyOf } from "./cla
  */
 
 export type LeadDestination = { roundId: string; label: string; count: number; declaredOutsideWindow: number };
+export type RoundDateConflict = {
+  eventType: string;
+  assignedRoundId: string;
+  assignedRoundLabel: string;
+  dateRoundId: string;
+  dateRoundLabel: string;
+  count: number;
+};
 const LEAD_ROUND_GUARD_VERSION = 1;
 
 export type Plan = {
@@ -61,6 +69,14 @@ export type Plan = {
   attribution: { utm: number; dateWindow: number; none: number };
   diff: { newRows: number; changedRows: number; restatements: string[] };
   warnings: string[];
+  /**
+   * Rows whose credited round and calendar-date round differ.
+   *
+   * This is not an import error: a customer can be acquired in one round and
+   * buy in another. It is surfaced separately so the operator acknowledges
+   * the two honest reporting answers before Commit.
+   */
+  roundDateConflicts: RoundDateConflict[];
   /**
    * The file this one needed committed first, if it hasn't been.
    *
@@ -383,6 +399,52 @@ function verifiedLeadDestinations(events: Plan["ops"]["events"], rounds: Round[]
 }
 
 /**
+ * Find only unambiguous cross-round dates.
+ *
+ * Concurrent rounds are intentionally ignored here: a date alone cannot say
+ * which one owns the event. The warning is shown only when the assigned round
+ * does not cover the event day and exactly one other configured round does.
+ */
+export function findRoundDateConflicts(
+  events: Plan["ops"]["events"], rounds: Round[],
+): RoundDateConflict[] {
+  const byId = new Map(rounds.map((round) => [round.round_id, round]));
+  const grouped = new Map<string, RoundDateConflict>();
+  const label = (round: Round) => round.code?.trim() || round.round_id;
+
+  for (const event of events) {
+    if (typeof event.round_id !== "string" || typeof event.event_date !== "string" ||
+        typeof event.event_type !== "string") continue;
+    const assigned = byId.get(event.round_id);
+    if (!assigned) continue;
+    const eventDay = localDay(event.event_date);
+    if (dayOf(assigned.start_date)! <= eventDay && eventDay <= dayOf(assigned.end_date)!) continue;
+    const owners = rounds.filter((round) =>
+      dayOf(round.start_date)! <= eventDay && eventDay <= dayOf(round.end_date)!,
+    );
+    if (owners.length !== 1 || owners[0].round_id === assigned.round_id) continue;
+    const dateRound = owners[0];
+    const key = JSON.stringify([event.event_type, assigned.round_id, dateRound.round_id]);
+    const prior = grouped.get(key);
+    if (prior) prior.count++;
+    else grouped.set(key, {
+      eventType: event.event_type,
+      assignedRoundId: assigned.round_id,
+      assignedRoundLabel: label(assigned),
+      dateRoundId: dateRound.round_id,
+      dateRoundLabel: label(dateRound),
+      count: 1,
+    });
+  }
+
+  return [...grouped.values()].sort((a, b) =>
+    a.assignedRoundLabel.localeCompare(b.assignedRoundLabel) ||
+    a.dateRoundLabel.localeCompare(b.dateRoundLabel) ||
+    a.eventType.localeCompare(b.eventType),
+  );
+}
+
+/**
  * Which round a capture window describes: the one it overlaps most.
  *
  * Not containment. Clarity's window is whatever was typed into its date picker
@@ -528,6 +590,7 @@ async function planScroll(
         : [],
     },
     warnings: [...new Set(warnings)],
+    roundDateConflicts: [],
     prerequisite: null,
     ops: {
       contacts: [], events: [], ads: [], unmatched: [], refundUpdates: [], answerUpdates: [],
@@ -805,6 +868,7 @@ export async function planImport(
     attribution: { utm: 0, dateWindow: 0, none: 0 },
     diff: { newRows: 0, changedRows: 0, restatements: [] },
     warnings,
+    roundDateConflicts: [],
     prerequisite: null,
     ops: { contacts: [], events: [], ads: [], unmatched: [], refundUpdates: [], answerUpdates: [], supersededParked: [], adoptedParked: [], scroll: null },
   };
@@ -1686,6 +1750,7 @@ export async function planImport(
 
   const sorted = dates.sort();
   plan.coverage = { start: sorted[0] ?? null, end: sorted[sorted.length - 1] ?? null };
+  plan.roundDateConflicts = findRoundDateConflicts(plan.ops.events, rounds);
   plan.warnings = [...new Set(plan.warnings)];
   plan.diff.restatements = [...new Set(plan.diff.restatements)];
   if (source === "leads") plan.leadRoundGuard = {
