@@ -1001,6 +1001,31 @@ i.goal { font: 600 9px var(--mono); letter-spacing: .07em; text-transform: upper
 .nr-pill .nr-win{opacity:.55}
 .nr-warn{margin:10px 0 0;font-size:12.5px;color:var(--warn)}
 
+/* ── Managed GU / GS connections ──────────────────────────────────────── */
+.integration-pane{display:grid;gap:16px}.integration-owned{display:grid;gap:8px;
+  border:1px solid var(--line);background:var(--surface-2);padding:14px;border-radius:9px}
+.integration-owned label{display:grid;grid-template-columns:180px 1fr;gap:10px;font-size:12px;color:var(--ink-3)}
+.integration-owned label span{display:flex;align-items:center;gap:8px;min-width:0}.integration-owned code,
+.integration-secret code{font:11px var(--mono);color:var(--ink);overflow-wrap:anywhere}.integration-owned small{color:var(--ink-3)}
+.integration-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(390px,1fr));gap:14px}
+.integration-card{border:1px solid var(--line);border-radius:10px;background:var(--surface-2);padding:15px;display:grid;gap:13px}
+.integration-card-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.integration-card h2{font-size:16px;margin:0 0 4px}
+.integration-card-head p{font-size:11.5px;color:var(--ink-3);margin:0}.integration-card .status{font:10px var(--mono);text-transform:uppercase;
+  padding:4px 7px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}.integration-card .status.valid{color:var(--good);border-color:var(--good)}
+.integration-card .status.invalid{color:var(--bad);border-color:var(--bad)}.integration-fields{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.integration-fields label,.integration-secret-input label{display:grid;gap:4px;font-size:11px;color:var(--ink-3)}
+.integration-fields input,.integration-fields select,.integration-secret-input input{font:12px inherit;padding:7px;border:1px solid var(--line);
+  border-radius:6px;background:var(--surface);color:var(--ink);min-width:0}.integration-card fieldset{border:1px solid var(--line-soft);display:flex;flex-wrap:wrap;gap:8px 14px;padding:9px}
+.integration-card legend{font:10px var(--mono);color:var(--ink-3);padding:0 5px}.integration-card fieldset label{font-size:11px;display:flex;gap:5px;align-items:center}
+.integration-actions{display:flex;flex-wrap:wrap;gap:7px}.integration-secret-input{display:grid;grid-template-columns:1fr auto;align-items:end;gap:8px}
+.integration-secret{display:flex;align-items:center;gap:8px;margin-top:8px}.integration-health{display:grid;gap:4px;border-top:1px solid var(--line-soft);padding-top:10px;font-size:10.5px;color:var(--ink-3)}
+.integration-health b{color:var(--ink)}.integration-health .bad{color:var(--bad)}.integration-message{margin:0;color:var(--good);font-size:12px}
+.integration-mappings{display:grid;gap:8px;border-top:1px solid var(--line-soft);padding-top:10px}.integration-mappings p{margin:3px 0 0;font-size:10.5px}
+.integration-mapping-form{display:grid;grid-template-columns:.8fr 1fr 1fr auto;gap:6px}.integration-mapping-form input,.integration-mapping-form select{font:12px inherit;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);min-width:0}
+.integration-mapping-list{display:grid;gap:5px}.integration-mapping-list>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 7px;border:1px solid var(--line-soft);border-radius:6px;font-size:10.5px}
+.integration-diagnostics{grid-column:1/-1}.integration-diagnostic-list{display:grid;gap:5px}.integration-diagnostic-list>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;padding:7px;border:1px solid var(--line-soft);border-radius:6px;font-size:11px}.integration-diagnostic-list small{grid-column:1/-1;color:var(--ink-3)}.integration-diagnostic-list code{overflow-wrap:anywhere}.integration-diagnostics details{border-top:1px solid var(--line-soft);padding-top:8px}.integration-diagnostics summary{cursor:pointer;font-size:11px;margin-bottom:8px}
+@media(max-width:700px){.integration-grid{grid-template-columns:1fr}.integration-fields{grid-template-columns:1fr}.integration-owned label{grid-template-columns:1fr}.integration-secret-input,.integration-mapping-form{grid-template-columns:1fr}}
+
 .amb{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .amb-pick{display:flex;flex-direction:column;gap:2px;align-items:flex-start;padding:7px 11px;
   border-radius:7px;border:1px solid var(--line);background:var(--surface);

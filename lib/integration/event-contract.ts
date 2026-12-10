@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 import { normEmail, normPhone } from "@/lib/import/identity";
 
-export const EVENT_CONTRACT_VERSION = "1.0" as const;
+export const EVENT_CONTRACT_VERSION = "1.1" as const;
+export const SUPPORTED_EVENT_CONTRACT_VERSIONS = ["1.0", EVENT_CONTRACT_VERSION] as const;
 export const EVENT_INGEST_SOURCES = ["gu", "gs"] as const;
-export const BUSINESS_EVENT_KINDS = ["enquiry", "acquisition", "purchase", "audit"] as const;
+export const BUSINESS_EVENT_KINDS = [
+  "enquiry", "acquisition", "purchase", "audit",
+  "crm_progression", "qualification", "nurture", "refund", "retention",
+] as const;
 
 export type EventIngestSource = (typeof EVENT_INGEST_SOURCES)[number];
 export type BusinessEventKind = (typeof BUSINESS_EVENT_KINDS)[number];
+export type EventContractVersion = (typeof SUPPORTED_EVENT_CONTRACT_VERSIONS)[number];
 
 export type IntegrationBusinessEvent = {
   originSystem: EventIngestSource;
@@ -20,12 +25,14 @@ export type IntegrationBusinessEvent = {
   roundId: string | null;
   amount: number | null;
   currency: string | null;
+  transactionRef: string | null;
+  reversesTransactionRef: string | null;
   correctsOriginEventId: string | null;
   attributes: Record<string, unknown>;
 };
 
 export type EventIngestEnvelope = {
-  version: typeof EVENT_CONTRACT_VERSION;
+  version: EventContractVersion;
   sourceSystem: EventIngestSource;
   sourceCompanyId: string;
   clientId: string;
@@ -74,7 +81,7 @@ function stable(value: unknown): unknown {
 }
 
 /** Hash the logical fact, excluding transport identity so a GS relay cannot double-count a GU fact. */
-export function logicalPayloadHash(value: Omit<EventIngestEnvelope, "deliveryId" | "sourceSystem" | "sourceCompanyId" | "payloadHash">): string {
+export function logicalPayloadHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(stable(value))).digest("hex");
 }
 
@@ -83,10 +90,10 @@ export function validateEventEnvelope(input: unknown): EventContractResult {
   const body = record(input);
   if (!body) return { ok: false, errors: [{ field: "body", message: "must be a JSON object" }] };
 
-  const version = body.version;
-  if (version !== EVENT_CONTRACT_VERSION) {
-    errors.push({ field: "version", message: `unsupported contract version; expected '${EVENT_CONTRACT_VERSION}'` });
-  }
+  const version = SUPPORTED_EVENT_CONTRACT_VERSIONS.includes(body.version as EventContractVersion)
+    ? body.version as EventContractVersion
+    : null;
+  if (!version) errors.push({ field: "version", message: `unsupported contract version; expected ${SUPPORTED_EVENT_CONTRACT_VERSIONS.join(" or ")}` });
 
   const sourceSystem = EVENT_INGEST_SOURCES.includes(body.sourceSystem as EventIngestSource)
     ? body.sourceSystem as EventIngestSource
@@ -130,7 +137,10 @@ export function validateEventEnvelope(input: unknown): EventContractResult {
   const kind = BUSINESS_EVENT_KINDS.includes(rawEvent.kind as BusinessEventKind)
     ? rawEvent.kind as BusinessEventKind
     : null;
-  if (!kind) errors.push({ field: "event.kind", message: "must be enquiry, acquisition, purchase or audit" });
+  if (!kind) errors.push({ field: "event.kind", message: `must be one of: ${BUSINESS_EVENT_KINDS.join(", ")}` });
+  if (version === "1.0" && kind && !["enquiry", "acquisition", "purchase", "audit"].includes(kind)) {
+    errors.push({ field: "event.kind", message: "contract 1.0 supports enquiry, acquisition, purchase or audit only" });
+  }
 
   const occurredAt = isoInstant(rawEvent.occurredAt);
   if (!occurredAt) errors.push({ field: "event.occurredAt", message: "must be an ISO-8601 timestamp with a date and time" });
@@ -146,7 +156,7 @@ export function validateEventEnvelope(input: unknown): EventContractResult {
   const phone = normPhone(rawPhone);
   if (rawEmail && !email) errors.push({ field: "event.subject.email", message: "is not a valid email address" });
   if (rawPhone && !phone) errors.push({ field: "event.subject.phone", message: "cannot be normalized safely" });
-  if ((kind === "enquiry" || kind === "acquisition" || kind === "purchase") && !email && !phone) {
+  if (kind !== "audit" && !email && !phone) {
     errors.push({ field: "event.subject", message: "a measured person event needs a valid email or phone" });
   }
 
@@ -158,11 +168,31 @@ export function validateEventEnvelope(input: unknown): EventContractResult {
   if (Number.isNaN(amount)) errors.push({ field: "event.amount", message: "must be a non-negative number" });
   const currencyText = text(rawEvent.currency, 3)?.toUpperCase() ?? null;
   if (currencyText && !CURRENCY.test(currencyText)) errors.push({ field: "event.currency", message: "must be a three-letter ISO currency" });
-  if (kind === "purchase" && (amount === null || !currencyText)) {
-    errors.push({ field: "event.amount", message: "purchase requires amount and currency" });
+  if ((kind === "purchase" || kind === "refund") && (amount === null || !currencyText)) {
+    errors.push({ field: "event.amount", message: `${kind} requires amount and currency` });
   }
-  if (kind !== "purchase" && amount !== null) {
-    errors.push({ field: "event.amount", message: "money is accepted only on purchase events" });
+  if (kind !== "purchase" && kind !== "refund" && amount !== null) {
+    errors.push({ field: "event.amount", message: "money is accepted only on purchase or refund events" });
+  }
+
+  const transactionRef = rawEvent.transactionRef === null || rawEvent.transactionRef === undefined
+    ? null : text(rawEvent.transactionRef, 200);
+  if (rawEvent.transactionRef && (!transactionRef || !ID.test(transactionRef))) {
+    errors.push({ field: "event.transactionRef", message: "must be a stable authoritative transaction ID" });
+  }
+  const reversesTransactionRef = rawEvent.reversesTransactionRef === null || rawEvent.reversesTransactionRef === undefined
+    ? null : text(rawEvent.reversesTransactionRef, 200);
+  if (rawEvent.reversesTransactionRef && (!reversesTransactionRef || !ID.test(reversesTransactionRef))) {
+    errors.push({ field: "event.reversesTransactionRef", message: "must name the authoritative purchase transaction" });
+  }
+  if (version === "1.1" && kind === "purchase" && !transactionRef) {
+    errors.push({ field: "event.transactionRef", message: "contract 1.1 purchases require an authoritative transaction ID" });
+  }
+  if (kind === "refund" && (!transactionRef || !reversesTransactionRef)) {
+    errors.push({ field: "event.transactionRef", message: "refund requires its own transactionRef and reversesTransactionRef" });
+  }
+  if ((kind === "crm_progression" || kind === "qualification") && !text(rawEvent.stageRef, 200)) {
+    errors.push({ field: "event.stageRef", message: `${kind} requires the source stage reference` });
   }
 
   const correctsOriginEventId = rawEvent.correctsOriginEventId === null || rawEvent.correctsOriginEventId === undefined
@@ -178,7 +208,7 @@ export function validateEventEnvelope(input: unknown): EventContractResult {
   const attributes = rawEvent.attributes === undefined ? {} : record(rawEvent.attributes);
   if (!attributes) errors.push({ field: "event.attributes", message: "must be a JSON object" });
   if (errors.length || !sourceSystem || !sourceCompanyId || !clientId || !deliveryId ||
-      !originSystem || !originEventId || !kind || !occurredAt || !subjectKey || !attributes) {
+      !version || !originSystem || !originEventId || !kind || !occurredAt || !subjectKey || !attributes) {
     return { ok: false, errors };
   }
 
@@ -194,14 +224,21 @@ export function validateEventEnvelope(input: unknown): EventContractResult {
     roundId: text(rawEvent.roundId, 200),
     amount,
     currency: currencyText,
+    transactionRef,
+    reversesTransactionRef,
     correctsOriginEventId,
     attributes,
   };
-  const logical = { version: EVENT_CONTRACT_VERSION, clientId, event };
+  // Contract 1.0 hashes must remain byte-for-byte compatible with facts that
+  // were accepted before 1.1 added transaction lineage fields.
+  const logicalEvent = version === "1.0"
+    ? (({ transactionRef: _transactionRef, reversesTransactionRef: _reversesTransactionRef, ...legacy }) => legacy)(event)
+    : event;
+  const logical = { version, clientId, event: logicalEvent };
   return {
     ok: true,
     value: {
-      version: EVENT_CONTRACT_VERSION,
+      version,
       sourceSystem,
       sourceCompanyId,
       clientId,

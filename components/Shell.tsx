@@ -572,6 +572,7 @@ export function SideNav({
           {/* Under Data because a rule is where a dimension comes from, which is
               the same question as where the four files come from. */}
           {item("rules", "Rules")}
+          {item("integrations", "Integrations")}
         </>
       ) : null}
       {/* A reporting screen — what registrants said about themselves — so it

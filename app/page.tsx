@@ -18,6 +18,7 @@ import { TopBar, JourneyStrip, SideNav, NotWired, PaneControls, WIRED } from "@/
 import { ImportPane, UnmatchedPane } from "@/components/DataPanes";
 import { AcqosPane } from "@/components/AcqosPane";
 import { RulesPane } from "@/components/RulesPane";
+import { IntegrationConnectionsPanel } from "@/components/IntegrationConnectionsPanel";
 import { loadWire } from "@/lib/funnel/wire";
 import { loadDeclaredMetrics } from "@/lib/funnel/metrics";
 import {
@@ -34,6 +35,7 @@ const TITLES: Record<string, [string, string]> = {
   unmatched:   ["Unmatched", "Rows parked rather than guessed at. Never counted, never dropped."],
   acqos:       ["AcqOS", "The wire to the planning side: what it sent us, and what it reads back."],
   rules:       ["Rules", "What a campaign name or a source column means. Change one and every past round restates \u2014 nothing is re-imported."],
+  integrations:["Integrations", "Tenant-scoped GroundUp and GroundStream connections, credentials, health and checkpoints."],
   month:       ["By month", "Management's first question. Metrics down, months across — the same spine as every other view."],
   report:      ["Monthly report", "A read-only monthly reporting workflow: results first, evidence next, client communication last."],
   investigate: ["Investigation", "Internal evidence matrix across the variables GT can measure for the selected month."],
@@ -439,6 +441,7 @@ export default async function Page({
           ) : null}
 
           {view === "rules" ? <RulesPane client={current.client_id} /> : null}
+          {view === "integrations" ? <IntegrationConnectionsPanel clientId={current.client_id} /> : null}
 
           {view === "unmatched" ? (
             <UnmatchedPane

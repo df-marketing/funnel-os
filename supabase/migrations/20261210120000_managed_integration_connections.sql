@@ -1,0 +1,131 @@
+-- Managed, tenant-scoped GU / GS connections for GroundTruth.
+--
+-- Additive and disabled by default. Existing source bindings keep their
+-- legacy environment-key behaviour until an operator deliberately issues a
+-- scoped credential. Applying this migration does not enable a connection,
+-- move a fact, change a projection, or rewrite any existing report.
+
+alter table integration_source_bindings
+  add column if not exists binding_id uuid default gen_random_uuid(),
+  add column if not exists display_name text,
+  add column if not exists environment text not null default 'staging'
+    check (environment in ('local', 'staging', 'production')),
+  add column if not exists endpoint_url text,
+  add column if not exists reporting_timezone text,
+  add column if not exists currency text check (currency is null or currency ~ '^[A-Z]{3}$'),
+  add column if not exists capabilities text[] not null default '{}',
+  add column if not exists auth_mode text not null default 'legacy_env'
+    check (auth_mode in ('legacy_env', 'scoped')),
+  add column if not exists validation_status text not null default 'not_validated'
+    check (validation_status in ('not_validated', 'valid', 'invalid')),
+  add column if not exists last_validated_at timestamptz,
+  add column if not exists validation_error text,
+  add column if not exists configuration jsonb not null default '{}'::jsonb;
+
+create unique index if not exists integration_source_bindings_binding_id_key
+  on integration_source_bindings(binding_id);
+
+create table if not exists integration_credentials (
+  credential_id uuid primary key default gen_random_uuid(),
+  source_system text not null check (source_system in ('gu', 'gs')),
+  source_company_id text not null,
+  gt_client_id text not null,
+  capability text not null check (capability in ('event_write', 'reporting_read', 'schema_read', 'actuals_read')),
+  key_prefix text not null,
+  secret_hash text,
+  encrypted_secret text,
+  status text not null default 'active' check (status in ('active', 'revoked')),
+  issued_at timestamptz not null default now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz,
+  rotated_from uuid references integration_credentials(credential_id),
+  check ((secret_hash is null) <> (encrypted_secret is null)),
+  foreign key (source_system, source_company_id)
+    references integration_source_bindings(source_system, source_company_id)
+    on update cascade on delete cascade
+);
+
+create unique index if not exists integration_credentials_one_active_capability
+  on integration_credentials(source_system, source_company_id, capability)
+  where status = 'active';
+create index if not exists integration_credentials_lookup
+  on integration_credentials(source_system, source_company_id, gt_client_id, capability, secret_hash)
+  where status = 'active';
+
+create table if not exists integration_sync_streams (
+  stream_id uuid primary key default gen_random_uuid(),
+  source_system text not null check (source_system in ('gu', 'gs')),
+  source_company_id text not null,
+  gt_client_id text not null,
+  stream_key text not null,
+  direction text not null check (direction in ('inbound', 'outbound', 'read')),
+  endpoint_url text,
+  enabled boolean not null default false,
+  checkpoint jsonb not null default '{}'::jsonb,
+  freshness_target_seconds integer check (freshness_target_seconds is null or freshness_target_seconds > 0),
+  last_attempt_at timestamptz,
+  last_success_at timestamptz,
+  last_error text,
+  pending_count integer not null default 0 check (pending_count >= 0),
+  failed_count integer not null default 0 check (failed_count >= 0),
+  discrepancy_count integer not null default 0 check (discrepancy_count >= 0),
+  updated_at timestamptz not null default now(),
+  unique (source_system, source_company_id, stream_key),
+  foreign key (source_system, source_company_id)
+    references integration_source_bindings(source_system, source_company_id)
+    on update cascade on delete cascade
+);
+
+create table if not exists integration_entity_mappings (
+  mapping_id uuid primary key default gen_random_uuid(),
+  gt_client_id text not null,
+  source_system text not null check (source_system in ('gu', 'gs')),
+  source_company_id text not null,
+  entity_type text not null check (entity_type in (
+    'client', 'customer', 'product', 'stage', 'segment', 'cohort', 'campaign',
+    'ad_set', 'ad', 'asset', 'landing_page', 'experiment', 'event', 'transaction'
+  )),
+  external_id text not null,
+  gt_reference text not null,
+  mapping_version integer not null default 1 check (mapping_version > 0),
+  active boolean not null default true,
+  effective_from timestamptz not null default now(),
+  effective_to timestamptz,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  unique (gt_client_id, source_system, entity_type, external_id, mapping_version),
+  foreign key (source_system, source_company_id)
+    references integration_source_bindings(source_system, source_company_id)
+    on update cascade on delete cascade
+);
+
+create table if not exists integration_connection_audit (
+  audit_id uuid primary key default gen_random_uuid(),
+  gt_client_id text not null,
+  source_system text not null check (source_system in ('gu', 'gs')),
+  source_company_id text not null,
+  action text not null,
+  actor_user_id uuid,
+  detail jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+alter table integration_credentials enable row level security;
+alter table integration_sync_streams enable row level security;
+alter table integration_entity_mappings enable row level security;
+alter table integration_connection_audit enable row level security;
+
+revoke all on integration_credentials from public, anon, authenticated;
+revoke all on integration_sync_streams from public, anon, authenticated;
+revoke all on integration_entity_mappings from public, anon, authenticated;
+revoke all on integration_connection_audit from public, anon, authenticated;
+
+grant select, insert, update on integration_credentials to service_role;
+grant select, insert, update, delete on integration_sync_streams to service_role;
+grant select, insert, update, delete on integration_entity_mappings to service_role;
+grant select, insert on integration_connection_audit to service_role;
+
+comment on table integration_credentials is
+  'Purpose-scoped integration credentials. Inbound keys are hashed; outbound secrets are encrypted server-side.';
+comment on table integration_sync_streams is
+  'Durable per-client, per-stream checkpoint and health state. Disabled until a validated operator activation.';

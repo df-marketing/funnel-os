@@ -1,13 +1,13 @@
 # GU → GT ← GS integration readiness
 
-Status: **verified against an isolated GT database; disabled and not deployed**.
+Status: **managed-connection and contract 1.1 code built and regression-tested; new migrations are not applied and nothing is deployed or enabled**.
 
 This packet implements the GT/Laptop B portion of `GU_GT_GS_UnifiedMapping.xlsx` without changing existing imports, reports, client handles or production data.
 
 ## Tested source baseline
 
 - Repository: GroundTruth / Funnel OS
-- Base commit: `2a40f3f2798f89676461be06302d6afaead492ce`
+- Base commit: `c606759f95b877a05b83203a2679ef58fec6b644`
 - Integration branch: `codex/gu-gt-gs-integration`
 - Runtime inspected: Node.js 24.22.3, Next.js 15, Supabase JS 2.45
 - Test backend: isolated Supabase API `127.0.0.1:56321`, database `127.0.0.1:56322`; isolated GT app `127.0.0.1:3002`
@@ -22,7 +22,7 @@ GT reporting continues to use the claimed GT handle (`clientId`). A GU UUID or G
 | Test Company A | `11111111-1111-4111-8111-111111111111` | `integration_test_a` | `gs-tenant-a` | no (returned to disabled after test) |
 | Test Company B | `22222222-2222-4222-8222-222222222222` | `integration_test_b` | `gs-tenant-b` | no (returned to disabled after test) |
 
-The isolated GT database stores transport authorization in `integration_source_bindings`:
+GT stores transport authorization in `integration_source_bindings`:
 
 - `source_system`: `gu` or `gs`
 - `source_company_id`: GU client UUID or GS staging tenant ID
@@ -45,7 +45,7 @@ Every source/company pair must be agreed across the three laptops before enablin
 The route is unavailable unless all three gates pass:
 
 1. `INTEGRATION_EVENT_INGEST_ENABLED=true`
-2. the caller supplies the source-specific `GU_EVENT_INGEST_KEY` or `GS_EVENT_INGEST_KEY` in `x-integration-key`
+2. the caller supplies its binding-specific event-write key in `x-integration-key` (legacy source-wide keys remain compatible only for bindings that have not been rotated to scoped auth)
 3. the matching row in `integration_source_bindings` exists, matches the requested GT handle and has `enabled=true`
 
 The broad `INTEGRATION_SHARED_KEY` does not authorize event writes.
@@ -54,7 +54,7 @@ The broad `INTEGRATION_SHARED_KEY` does not authorize event writes.
 
 ```json
 {
-  "version": "1.0",
+  "version": "1.1",
   "sourceSystem": "gu",
   "sourceCompanyId": "GU_CLIENT_UUID",
   "clientId": "claimed_gt_handle",
@@ -75,6 +75,8 @@ The broad `INTEGRATION_SHARED_KEY` does not authorize event writes.
     "roundId": "optional-explicit-GT-round-id",
     "amount": null,
     "currency": null,
+    "transactionRef": null,
+    "reversesTransactionRef": null,
     "correctsOriginEventId": null,
     "attributes": {
       "utm_source": "meta"
@@ -83,10 +85,14 @@ The broad `INTEGRATION_SHARED_KEY` does not authorize event writes.
 }
 ```
 
-Supported event kinds are `enquiry`, `acquisition`, `purchase` and `audit`:
+Contract 1.0 remains accepted unchanged. Contract 1.1 supports `enquiry`, `acquisition`, `purchase`, `audit`, `crm_progression`, `qualification`, `nurture`, `refund` and `retention`:
 
 - enquiry/acquisition project to a GT `lead` when a round resolves;
 - purchase projects to a GT `sale` and requires non-negative `amount` plus ISO currency;
+- contract 1.1 purchases also require an authoritative `transactionRef`;
+- refunds require their own `transactionRef`, the reversed purchase's `reversesTransactionRef`, amount and currency; they affect the projected sale only after that purchase resolves unambiguously;
+- CRM progression and qualification retain their source `stageRef` and remain `pending_mapping` until an explicit tenant stage mapping permits projection;
+- nurture and retention remain canonical customer evidence rather than being mislabeled as leads or sales;
 - audit is retained but never counted as a sale or funnel conversion;
 - transport/message delivery is represented by `integration_transport_receipts`, not by a sale.
 
@@ -133,6 +139,27 @@ Successful responses return:
 - A correction uses a new `originEventId` plus `correctsOriginEventId`.
 - A correction preserves the prior canonical payload, marks it superseded and updates the single projected GT fact atomically.
 - A correction cannot silently turn a previously counted fact into an unresolved fact.
+
+## Managed connection screen
+
+Authorized GT staff have a client-scoped **Integrations** view. It provides:
+
+- the claimed GT handle, trusted GT base URL, event endpoint and current contract version;
+- separate GU client and GS workspace bindings, saved disabled by default;
+- independently revocable event-write credentials (hashed at rest) and reporting-read credentials (AES-256-GCM encrypted at rest);
+- HTTPS and origin allowlisting for outbound reporting checks, plus identity verification against the configured source company/workspace;
+- explicit validation before enablement, masked rotation metadata and an audit trail;
+- versioned mappings for customer, product, stage, segment/cohort, campaign/media, landing page, experiment, event and transaction references;
+- recent canonical facts, receipts, counted/pending states, stream health and discrepancy counts without exposing secrets.
+
+Required production configuration before this can be enabled:
+
+- `GT_PUBLIC_BASE_URL`
+- `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY`
+- `INTEGRATION_ALLOWED_ORIGINS`
+- the existing global ingestion gate `INTEGRATION_EVENT_INGEST_ENABLED=true`
+
+Applying the migrations does not enable a binding or sync stream. Activation still requires a successful operator validation.
 
 ## Occurrence, receipt and reporting semantics
 

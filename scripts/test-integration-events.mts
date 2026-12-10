@@ -59,6 +59,70 @@ const purchaseWithoutMoney = validateEventEnvelope({
 });
 assert.equal(purchaseWithoutMoney.ok, false, "purchase facts require amount and currency");
 
+const v11Purchase = validateEventEnvelope({
+  ...base,
+  version: "1.1",
+  deliveryId: "gu-delivery-v11-purchase",
+  event: {
+    ...base.event,
+    originEventId: "purchase-v11-1",
+    kind: "purchase",
+    amount: 397,
+    currency: "sgd",
+    transactionRef: "txn-397-001",
+  },
+});
+assert.equal(v11Purchase.ok, true, "contract 1.1 accepts a purchase with authoritative transaction lineage");
+
+const refund = validateEventEnvelope({
+  ...base,
+  version: "1.1",
+  sourceSystem: "gs",
+  sourceCompanyId: "gs-tenant-a",
+  deliveryId: "gs-refund-1",
+  event: {
+    ...base.event,
+    originSystem: "gs",
+    originEventId: "refund-v11-1",
+    kind: "refund",
+    amount: 100,
+    currency: "SGD",
+    transactionRef: "refund-txn-001",
+    reversesTransactionRef: "txn-397-001",
+  },
+});
+assert.equal(refund.ok, true, "refunds name both their own and the reversed transaction");
+
+const refundWithoutLineage = validateEventEnvelope({
+  ...base,
+  version: "1.1",
+  sourceSystem: "gs",
+  sourceCompanyId: "gs-tenant-a",
+  deliveryId: "gs-refund-bad",
+  event: { ...base.event, originSystem: "gs", originEventId: "refund-bad", kind: "refund", amount: 100, currency: "SGD" },
+});
+assert.equal(refundWithoutLineage.ok, false, "a refund cannot alter financial reporting without transaction lineage");
+
+const progression = validateEventEnvelope({
+  ...base,
+  version: "1.1",
+  sourceSystem: "gs",
+  sourceCompanyId: "gs-tenant-a",
+  deliveryId: "gs-stage-1",
+  event: { ...base.event, originSystem: "gs", originEventId: "crm-stage-1", kind: "crm_progression", stageRef: "qualified" },
+});
+assert.equal(progression.ok, true, "CRM progression retains its source stage meaning");
+
+const progressionWithoutStage = validateEventEnvelope({
+  ...base,
+  version: "1.1",
+  sourceSystem: "gs",
+  sourceCompanyId: "gs-tenant-a",
+  deliveryId: "gs-stage-bad",
+  event: { ...base.event, originSystem: "gs", originEventId: "crm-stage-bad", kind: "crm_progression", stageRef: null },
+});
+assert.equal(progressionWithoutStage.ok, false, "CRM progression needs an explicit source stage reference");
+
 const correction = validateEventEnvelope({
   ...base,
   deliveryId: "gu-delivery-003",
@@ -99,5 +163,15 @@ assert.match(migration, /event_conflict/, "changed payload with a reused event I
 assert.match(migration, /superseded_by_business_event_id/, "corrections retain lineage rather than overwriting evidence");
 assert.match(migration, /revoke all on function ingest_integration_event_v1[\s\S]*from public, anon, authenticated/, "the ingestion function is not client executable");
 assert.match(migration, /grant execute on function ingest_integration_event_v1[\s\S]*to service_role/, "only the server role receives execution");
+
+const v11Migration = readFileSync(new URL(
+  "../supabase/migrations/20261210130000_extended_integration_event_contract.sql",
+  import.meta.url,
+), "utf8");
+assert.match(v11Migration, /pending_mapping/, "unmapped CRM meanings are preserved without becoming generic leads");
+assert.match(v11Migration, /pending_transaction/, "unresolved refunds remain canonical and uncounted");
+assert.match(v11Migration, /reverses_transaction_ref/, "refund lineage is stored explicitly");
+assert.match(v11Migration, /revoke all on function ingest_integration_event_v2[\s\S]*from public, anon, authenticated/, "the v1.1 function is not client executable");
+assert.match(v11Migration, /grant execute on function ingest_integration_event_v2[\s\S]*to service_role/, "only the server role receives v1.1 execution");
 
 console.log("GU / GS -> GT event contract: ok");

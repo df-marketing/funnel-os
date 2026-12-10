@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { checkEventIngestAccess } from "@/lib/integration/event-auth";
+import { authorizeEventIngest } from "@/lib/integration/event-auth";
 import { validateEventEnvelope } from "@/lib/integration/event-contract";
 import { createAdminClient, MISSING_KEY_MESSAGE } from "@/lib/supabase/admin";
 
@@ -20,7 +20,7 @@ type IngestDecision = {
 function statusFor(result: string | undefined): number {
   if (result === "accepted") return 202;
   if (result === "duplicate") return 200;
-  if (result === "event_conflict" || result === "delivery_conflict") return 409;
+  if (result === "event_conflict" || result === "delivery_conflict" || result === "transaction_conflict") return 409;
   if (result === "tenant_mismatch") return 403;
   if (result === "unknown_binding") return 404;
   if (result === "binding_disabled") return 503;
@@ -58,22 +58,37 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, code: "invalid_event", errors: parsed.errors }, { status: 400 });
   }
   const envelope = parsed.value;
-  const access = checkEventIngestAccess(request, envelope.sourceSystem);
+  const db = createAdminClient();
+  if (!db) return NextResponse.json({ ok: false, code: "database_unconfigured", error: MISSING_KEY_MESSAGE }, { status: 503 });
+  const access = await authorizeEventIngest({
+    request,
+    source: envelope.sourceSystem,
+    sourceCompanyId: envelope.sourceCompanyId,
+    clientId: envelope.clientId,
+    db,
+  });
   if (access === "disabled") {
     return NextResponse.json({ ok: false, code: "event_ingest_disabled" }, { status: 503 });
   }
   if (access === "unconfigured") {
     return NextResponse.json({ ok: false, code: "event_ingest_key_unconfigured" }, { status: 503 });
   }
+  if (access === "unknown_binding") {
+    return NextResponse.json({ ok: false, code: "unknown_binding" }, { status: 404 });
+  }
+  if (access === "tenant_mismatch") {
+    return NextResponse.json({ ok: false, code: "tenant_mismatch" }, { status: 403 });
+  }
+  if (access === "binding_disabled") {
+    return NextResponse.json({ ok: false, code: "binding_disabled" }, { status: 503 });
+  }
   if (access !== "ok") {
     return NextResponse.json({ ok: false, code: "unauthorized" }, { status: 401 });
   }
 
-  const db = createAdminClient();
-  if (!db) return NextResponse.json({ ok: false, code: "database_unconfigured", error: MISSING_KEY_MESSAGE }, { status: 503 });
-
   const event = envelope.event;
-  const { data, error } = await db.rpc("ingest_integration_event_v1", {
+  const rpcName = envelope.version === "1.0" ? "ingest_integration_event_v1" : "ingest_integration_event_v2";
+  const rpcArgs: Record<string, unknown> = {
     p_transport_source: envelope.sourceSystem,
     p_source_company_id: envelope.sourceCompanyId,
     p_delivery_id: envelope.deliveryId,
@@ -95,7 +110,12 @@ export async function POST(request: Request) {
     p_currency: event.currency,
     p_corrects_origin_event_id: event.correctsOriginEventId,
     p_payload: { version: envelope.version, clientId: envelope.clientId, event },
-  });
+  };
+  if (envelope.version === "1.1") {
+    rpcArgs.p_transaction_ref = event.transactionRef;
+    rpcArgs.p_reverses_transaction_ref = event.reversesTransactionRef;
+  }
+  const { data, error } = await db.rpc(rpcName, rpcArgs);
   if (error) {
     return NextResponse.json({ ok: false, code: "ingest_failed", error: error.message }, { status: 500 });
   }
