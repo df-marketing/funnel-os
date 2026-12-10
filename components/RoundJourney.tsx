@@ -1,6 +1,5 @@
 import Link from "next/link";
 import type { Dashboard } from "@/lib/funnel/data";
-import { createReadClient } from "@/lib/supabase/read";
 import { verifiedPreviewCut } from "@/lib/funnel/period-reporting";
 import { keepsSpend } from "@/lib/funnel/filters";
 import { completeRoundSpine, projectRoundJourney, roundPlotCuts } from "@/lib/funnel/round-journey.mjs";
@@ -10,26 +9,18 @@ import { SpineTable } from "./SpineTable";
 import { SpineChart } from "./SpineChart";
 
 export async function RoundJourney({ data, clientId, currency, params, reportingPreview = false }: {
-  data: Pick<Dashboard, "stages" | "baseline" | "total" | "columns" | "filter" | "elsewhere" | "reportingPreview">;
+  data: Pick<Dashboard, "stages" | "vocabulary" | "baseline" | "total" | "columns" | "filter" | "elsewhere" | "reportingPreview">;
   clientId: string;
   currency?: string | null;
   params: Record<string, string | undefined>;
   reportingPreview?: boolean;
 }) {
-  // The page has already checked client access. These are metadata reads only;
-  // figures still come from the existing filtered fo_cut calls.
-  let vocabulary;
-  if (reportingPreview) {
-    vocabulary = data.reportingPreview?.vocabulary ?? null;
-  } else {
-    const db = createReadClient();
-    const fields = "metric, metric_key, client_id, source, event_type, is_core";
-    const [global, scoped] = await Promise.all([
-      db.from("journey_metrics").select(fields).is("client_id", null),
-      db.from("journey_metrics").select(fields).eq("client_id", clientId),
-    ]);
-    vocabulary = global.error || scoped.error ? [] : [...(global.data ?? []), ...(scoped.data ?? [])];
-  }
+  // The dashboard resolves the vocabulary once for every journey-driven
+  // surface. Re-reading it here could put the strip and table on different
+  // cached snapshots after a journey update.
+  const vocabulary = reportingPreview
+    ? data.reportingPreview?.vocabulary ?? null
+    : data.vocabulary;
   const trusted = (cut: Dashboard["total"]) => reportingPreview && cut
     ? verifiedPreviewCut(cut, clientId, vocabulary) : cut;
   const stages = reportingPreview ? data.stages.filter((item) => item.client_id === clientId) : data.stages;

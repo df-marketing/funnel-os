@@ -1,6 +1,5 @@
 import Link from "next/link";
 import type { Dashboard } from "@/lib/funnel/data";
-import { createReadClient } from "@/lib/supabase/read";
 import { keepsSpend } from "@/lib/funnel/filters";
 import { projectRoundJourney } from "@/lib/funnel/round-journey.mjs";
 import { selectMonthlyReport } from "@/lib/funnel/monthly-report";
@@ -37,20 +36,14 @@ const deltaLabel = (delta: number | null) => delta === null
   : `${delta > 0 ? "+" : ""}${delta.toFixed(1)}% vs previous month`;
 
 export async function MonthlyReport({ data, clientId, currency, params, staff = false }: {
-  data: Pick<Dashboard, "stages" | "baseline" | "total" | "byMonth" | "filter">;
+  data: Pick<Dashboard, "stages" | "vocabulary" | "baseline" | "total" | "byMonth" | "filter">;
   clientId: string;
   currency?: string | null;
   params: Record<string, string | undefined>;
   staff?: boolean;
 }) {
   const report = selectMonthlyReport(data.byMonth, params.reportMonth, data.baseline);
-  const db = createReadClient();
-  const fields = "metric, metric_key, client_id, source, event_type, is_core";
-  const [global, scoped] = await Promise.all([
-    db.from("journey_metrics").select(fields).is("client_id", null),
-    db.from("journey_metrics").select(fields).eq("client_id", clientId),
-  ]);
-  const vocabulary = global.error || scoped.error ? [] : [...(global.data ?? []), ...(scoped.data ?? [])];
+  const vocabulary = data.vocabulary ?? [];
   const stages = data.stages.filter((stage) => stage.client_id === clientId);
   const projection = projectRoundJourney({
     stages,

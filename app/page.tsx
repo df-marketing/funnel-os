@@ -6,6 +6,7 @@ import { StageComparisonPane } from "@/components/StageComparisonPane";
 import { getDashboard, type FilterKey } from "@/lib/funnel/data";
 import { SpineTable } from "@/components/SpineTable";
 import { RoundJourney } from "@/components/RoundJourney";
+import { JourneyCadence } from "@/components/JourneyCadence";
 import { FormAnswersPanel } from "@/components/FormAnswersPanel";
 import { SpineChart } from "@/components/SpineChart";
 import { RoundAnalysis } from "@/components/RoundAnalysis";
@@ -79,7 +80,7 @@ export default async function Page({
     product?: string; channel?: string; country?: string; source?: string; audience?: string; attribution?: string; periods?: string;
     roundBasis?: string;
     asset?: string;
-    mode?: string; objective?: string; vs?: string; roundMetric?: string;
+    mode?: string; objective?: string; vs?: string; roundMetric?: string; periodMetric?: string;
     reporting?: string; analysisRound?: string; analysisMetric?: string;
     reportMonth?: string;
     investigateMetric?: string;
@@ -350,7 +351,7 @@ export default async function Page({
 
         <main className="main">
           {reportingPreview ? <p className="dim" data-reporting-preview>Reporting preview</p> : null}
-          {view !== "round" && !genericComparison && !previewPeriod && !previewAnalysis ? <PaneControls client={current.client_id} view={view} filter={data.filter} opts={opts} /> : null}
+          {view !== "round" && view !== "month" && view !== "week" && !genericComparison && !previewPeriod && !previewAnalysis ? <PaneControls client={current.client_id} view={view} filter={data.filter} opts={opts} /> : null}
 
           {/*
             Every tab that can be drilled into gets this, not just the two it was
@@ -396,7 +397,7 @@ export default async function Page({
           {genericComparison ? <StageComparisonPane comparison={genericComparison} data={data}
             clientId={current.client_id} currency={current.currency} params={routeParams} reportingPreview={!!reportingPreview} /> : null}
 
-          {showGraph ? (
+          {showGraph && view !== "month" && view !== "week" ? (
             <>
               <div className="pane-head">
                 <h1>{title}</h1>
@@ -458,43 +459,8 @@ export default async function Page({
           {previewPeriod ? <PeriodReporting data={data} view={previewPeriod} clientId={current.client_id}
             currency={current.currency} mode={opts.mode} requestedMetric={opts.previewVs} /> : null}
 
-          {view === "month" && !showGraph && !previewPeriod ? (
-            <>
-              <div className="pane-head">
-                <h1>{title}</h1>
-                <p>{blurb}</p>
-              </div>
-              <SpineTable
-                currency={current.currency}
-                title="Month comparison"
-                sub="one column per calendar month · rounds rolled up, not re-added"
-                baseline={data.baseline}
-                total={data.total}
-                cuts={data.byMonth}
-                notice={
-                  <>
-                    <b>A round belongs to the month it started in.</b> A round that straddles a month
-                    boundary lands whole in its opening month rather than being cut in two — splitting
-                    it would put the spend in one column and the class that spend paid for in the
-                    next, and every closing rate would then be measured against a denominator from a
-                    different month. Revenue still counts on the month of the round that produced the
-                    lead, exactly as it does on <b>By round</b>.
-                  </>
-                }
-                note={
-                  <>
-                    A month with a round but no data yet still gets a column, reading{" "}
-                    &ldquo;—&rdquo; the whole way down. <b>By round</b> shows those rounds, so this
-                    tab shows those months — hiding them would claim the months don&rsquo;t exist.
-                    Reach is not added up here. It counts deduplicated people, so a month is not its
-                    rounds&rsquo; reach summed — anyone reached in both would be counted twice. It is
-                    read off the coarsest figure Meta reported instead, which is the only one that
-                    was ever true for the whole month.
-                  </>
-                }
-              />
-            </>
-          ) : null}
+          {view === "month" && !previewPeriod ? <JourneyCadence data={data} clientId={current.client_id}
+            currency={current.currency} params={routeParams} cadence="month" /> : null}
 
           {view === "report" ? <MonthlyReport data={data} clientId={current.client_id}
             currency={current.currency} params={routeParams} staff={access.staff} /> : null}
@@ -512,40 +478,8 @@ export default async function Page({
               baseline: data.baseline, filter: data.filter,
             })} /> : null}
 
-          {view === "week" && !showGraph && !previewPeriod ? (
-            <>
-              <div className="pane-head">
-                <h1>{title}</h1>
-                <p>{blurb}</p>
-              </div>
-              <SpineTable
-                currency={current.currency}
-                title="Week comparison"
-                sub="one column per calendar week · rounds rolled up, not re-added"
-                baseline={data.baseline}
-                total={data.total}
-                cuts={data.byWeek}
-                notice={
-                  <>
-                    <b>This tab appears for products that run weekly, not for every client.</b> A
-                    product sold in rounds reports on <b>By round</b> instead, because there every
-                    week would hold exactly one round and the two tables would be identical with the
-                    week headings saying less. Which one you get is set on the product, so a client
-                    running continuous traffic with no classes still has a spine to read.
-                  </>
-                }
-                note={
-                  <>
-                    A round belongs to the week it started in, for the same reason it belongs to the
-                    month it started in: splitting it would put the spend in one column and the
-                    result that spend paid for in the next. A week with nothing in it gets no column
-                    — a week nobody was working in is not the same as a week that failed. Reach is
-                    not added up here, for the reason given on <b>By month</b>.
-                  </>
-                }
-              />
-            </>
-          ) : null}
+          {view === "week" && !previewPeriod ? <JourneyCadence data={data} clientId={current.client_id}
+            currency={current.currency} params={routeParams} cadence="week" /> : null}
 
           {view === "round" ? <RoundJourney data={data} clientId={current.client_id}
             currency={current.currency} params={routeParams} reportingPreview={!!reportingPreview} /> : null}

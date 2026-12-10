@@ -3,7 +3,6 @@ import type { Dashboard } from "@/lib/funnel/data";
 import { loadInvestigationTrendDimensions } from "@/lib/funnel/investigation";
 import { ContributorTrendMatrix } from "@/components/ContributorTrendMatrix";
 import { BusinessInvestigationSummary } from "@/components/BusinessInvestigationSummary";
-import { createReadClient } from "@/lib/supabase/read";
 import { keepsSpend } from "@/lib/funnel/filters";
 import { monthWindow, selectMonthlyReport } from "@/lib/funnel/monthly-report";
 import { projectRoundJourney } from "@/lib/funnel/round-journey.mjs";
@@ -82,7 +81,7 @@ function InvestigationTrend({ points, selectedKey, label, metricFmt, currency }:
 }
 
 export async function InvestigationWorkspace({ data, clientId, currency, params }: {
-  data: Pick<Dashboard, "stages" | "baseline" | "byMonth" | "filter">;
+  data: Pick<Dashboard, "stages" | "vocabulary" | "baseline" | "byMonth" | "filter">;
   clientId: string;
   currency?: string | null;
   params: Record<string, string | undefined>;
@@ -100,12 +99,8 @@ export async function InvestigationWorkspace({ data, clientId, currency, params 
     ? `${firstHistoryWindow.split("..")[0]}..${lastHistoryWindow.split("..")[1]}`
     : period;
   const historyFilter = { ...data.filter, periods: historyPeriod };
-  const [trendDimensions, global, scoped] = await Promise.all([
-    loadInvestigationTrendDimensions(clientId, historyFilter),
-    createReadClient().from("journey_metrics").select("metric, metric_key, client_id, source, event_type, is_core").is("client_id", null),
-    createReadClient().from("journey_metrics").select("metric, metric_key, client_id, source, event_type, is_core").eq("client_id", clientId),
-  ]);
-  const vocabulary = global.error || scoped.error ? [] : [...(global.data ?? []), ...(scoped.data ?? [])];
+  const trendDimensions = await loadInvestigationTrendDimensions(clientId, historyFilter);
+  const vocabulary = data.vocabulary ?? [];
   const stages = data.stages.filter((stage) => stage.client_id === clientId);
   const monthHref = (key: string) => {
     const q = new URLSearchParams();
